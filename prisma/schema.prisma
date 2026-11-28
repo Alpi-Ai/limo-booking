@@ -78,6 +78,8 @@ model Vehicle {
   year               Int
   licensePlate       String              @unique
   color              String?
+  passengerCapacity  Int?
+  luggageCapacity    Int?
   status             VehicleStatus       @default(ACTIVE)
   lastKnownAddress   String?
   lastKnownLatitude  Float?
@@ -88,6 +90,7 @@ model Vehicle {
   assignments        BookingAssignment[]
   category           VehicleCategory     @relation(fields: [categoryId], references: [id])
   blocks             VehicleBlock[]
+  pricingRules       PricingRule[]
 
   @@index([status, categoryId])
 }
@@ -238,15 +241,18 @@ model PricingRule {
   name              String
   type              PricingRuleType
   vehicleCategoryId String?          @db.Uuid
+  vehicleId         String?          @db.Uuid
   amountCents       Int
   currency          String           @default("CAD")
   isActive          Boolean          @default(true)
   createdAt         DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime         @updatedAt @db.Timestamptz(3)
   vehicleCategory   VehicleCategory? @relation(fields: [vehicleCategoryId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
 
   @@index([type, isActive])
   @@index([vehicleCategoryId])
+  @@index([vehicleId, type, isActive])
 }
 
 model BookingPriceItem {

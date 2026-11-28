@@ -1,0 +1,224 @@
+
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+
+type FleetVehicle = {
+  id: string;
+  name: string;
+  category: string;
+  passengers: number;
+  luggage: number;
+  priceCents: number | null;
+  image: string;
+};
+
+type Props = {
+  vehicles: FleetVehicle[];
+  tripData: Record<string, string>;
+};
+
+export default function FleetClient({
+  vehicles,
+  tripData,
+}: Props) {
+  const router = useRouter();
+
+  const passengers = Math.max(
+    1,
+    Number(tripData.passengers || 1)
+  );
+
+  const luggage = Math.max(
+    0,
+    Number(tripData.luggage || 0)
+  );
+
+  const pickup = tripData.pickup || "Not selected";
+  const dropoff = tripData.dropoff || "Not selected";
+  const date = tripData.date || "Not selected";
+  const time = tripData.time || "Not selected";
+
+  const availableVehicles = vehicles.filter(
+    (vehicle) =>
+      vehicle.passengers >= passengers &&
+      vehicle.luggage >= luggage
+  );
+
+  function selectVehicle(vehicleId: string) {
+    const params = new URLSearchParams(tripData);
+    params.set("vehicle", vehicleId);
+
+    router.push(`/booking/details?${params.toString()}`);
+  }
+
+  return (
+    <main className="min-h-screen bg-[#f7f2ed] text-[#171717]">
+      <header className="border-b border-white/10 bg-[#111111] px-5 py-5 text-white sm:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between">
+          <Link
+            href="/"
+            className="text-lg font-bold tracking-[0.18em] text-[#e3ae70]"
+          >
+            TORONTO RIO
+          </Link>
+
+          <span className="text-xs font-medium tracking-widest text-white/60">
+            SECURE BOOKING
+          </span>
+        </div>
+      </header>
+
+      <section className="px-5 pb-20 pt-12 sm:px-8 md:pt-16">
+        <div className="mx-auto max-w-6xl">
+          <div className="mb-9">
+            <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#c59655]">
+              Step 02 · Vehicle Selection
+            </p>
+
+            <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
+              Choose Your Vehicle
+            </h1>
+
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-[#77716b]">
+              Select the perfect vehicle for your journey.
+              Travel in comfort, style and luxury with Toronto Rio.
+            </p>
+          </div>
+
+          <div className="mb-10 rounded-[24px] bg-[#111111] p-6 shadow-[0_12px_30px_rgba(0,0,0,0.12)] sm:p-8">
+            <p className="mb-6 text-[11px] font-bold uppercase tracking-[0.22em] text-[#e3ae70]">
+              Trip Summary
+            </p>
+
+            <div className="grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
+              {[
+                ["Pickup", pickup],
+                ["Destination", dropoff],
+                ["Date", date],
+                ["Time", time],
+                ["Passengers", String(passengers)],
+                ["Luggage", String(luggage)],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <p className="text-xs text-[#e3ae70]">{label}</p>
+                  <p className="mt-2 break-words text-sm font-semibold text-white">
+                    {value}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mb-6 flex items-center justify-between">
+            <h2 className="text-xl font-semibold">
+              Available Vehicles
+            </h2>
+
+            <span className="text-xs text-[#77716b]">
+              {availableVehicles.length} Vehicles
+            </span>
+          </div>
+
+          {availableVehicles.length === 0 ? (
+            <div className="rounded-2xl border border-[#e8dfd5] bg-white p-10 text-center">
+              <h3 className="text-xl font-semibold">
+                No Suitable Vehicles Found
+              </h3>
+
+              <p className="mt-3 text-sm text-[#77716b]">
+                Please change your passenger or luggage selection.
+              </p>
+
+              <Link
+                href="/#booking"
+                className="mt-6 inline-flex rounded-full bg-[#111111] px-7 py-3 text-sm font-semibold text-white transition hover:bg-[#c59655]"
+              >
+                Edit Journey
+              </Link>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {availableVehicles.map((vehicle) => (
+                <article
+                  key={vehicle.id}
+                  className="group flex h-full flex-col overflow-hidden rounded-[14px] border border-white/[0.06] bg-[#111111] shadow-[0_8px_25px_rgba(0,0,0,0.10)] transition-all duration-300 hover:-translate-y-1 hover:border-[#e3ae70]/40 hover:shadow-[0_15px_35px_rgba(0,0,0,0.18)]"
+                >
+                  <div className="relative h-[190px] w-full shrink-0 overflow-hidden border-b border-white/[0.06] bg-[#191919]">
+                    <Image
+                      src={vehicle.image}
+                      alt={vehicle.name}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 33vw"
+                      className="object-cover object-center transition-transform duration-700 group-hover:scale-[1.04]"
+                    />
+                  </div>
+
+                  <div className="flex flex-1 flex-col p-5 sm:p-6">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e3ae70]">
+                      {vehicle.category}
+                    </p>
+
+                    <h3 className="mt-2 min-h-[26px] text-[19px] font-semibold tracking-tight text-white">
+                      {vehicle.name}
+                    </h3>
+
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <span className="rounded-full border border-white/[0.09] bg-[#202020] px-3 py-1.5 text-[10px] font-medium text-white/75">
+                        ♙ {vehicle.passengers} Passengers
+                      </span>
+
+                      <span className="rounded-full border border-white/[0.09] bg-[#202020] px-3 py-1.5 text-[10px] font-medium text-white/75">
+                        ▣ {vehicle.luggage} Bags
+                      </span>
+                    </div>
+
+                    <div className="my-5 h-px bg-white/[0.09]" />
+
+                    <div className="mb-5">
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-white/45">
+                        Additional KM
+                      </p>
+
+                      <p className="mt-1 text-[16px] font-bold tracking-tight text-[#e3ae70]">
+                        {vehicle.priceCents !== null
+                          ? `CAD ${(vehicle.priceCents / 100).toFixed(2)}`
+                          : "Price unavailable"}
+
+                        {vehicle.priceCents !== null && (
+                          <span className="ml-1 text-[10px] font-normal text-white/50">
+                            / km
+                          </span>
+                        )}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={vehicle.priceCents === null}
+                      onClick={() => selectVehicle(vehicle.id)}
+                      className="mt-auto flex h-11 w-full items-center justify-center rounded-full bg-[#e3ae70] px-5 text-xs font-semibold text-[#171717] transition-all duration-300 hover:bg-[#c58b48] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Select Vehicle →
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-10">
+            <Link
+              href="/#booking"
+              className="text-sm font-semibold text-[#77716b] transition hover:text-[#b78343]"
+            >
+              ← Back to booking
+            </Link>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}
