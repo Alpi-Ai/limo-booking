@@ -126,18 +126,18 @@ export default function ReviewClient({
   if (error || !draft) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f7f2ed] px-5">
-        <div className="max-w-md rounded-2xl bg-white p-8 text-center shadow">
+        <div className="max-w-md rounded-2xl bg-[#111111] p-8 text-center text-white shadow-xl">
           <h1 className="text-xl font-semibold">
             Reservation Not Found
           </h1>
 
-          <p className="mt-3 text-sm text-[#77716b]">
+          <p className="mt-3 text-sm text-white/60">
             {error}
           </p>
 
           <Link
             href="/"
-            className="mt-6 inline-block rounded-full bg-[#e3ae70] px-6 py-3 text-sm font-semibold"
+            className="mt-6 inline-block rounded-full bg-[#e3ae70] px-6 py-3 text-sm font-semibold text-[#171717] transition hover:bg-[#efbd83]"
           >
             Return Home
           </Link>
@@ -181,7 +181,8 @@ export default function ReviewClient({
           </p>
 
           <div className="mt-8 space-y-5">
-            <section className="rounded-2xl bg-[#111111] p-6 text-white">
+            {/* Journey Details */}
+            <section className="rounded-2xl border border-white/10 bg-[#111111] p-6 text-white shadow-sm">
               <p className="text-xs font-bold uppercase tracking-widest text-[#e3ae70]">
                 Journey Details
               </p>
@@ -192,8 +193,10 @@ export default function ReviewClient({
 
               <div className="mt-5 grid gap-5 sm:grid-cols-2">
                 <div>
-                  <p className="text-xs text-[#e3ae70]">Pickup</p>
-                  <p className="mt-1 break-words text-sm">
+                  <p className="text-xs text-[#e3ae70]">
+                    Pickup
+                  </p>
+                  <p className="mt-1 break-words text-sm text-white">
                     {trip.pickup || "—"}
                   </p>
                 </div>
@@ -202,21 +205,25 @@ export default function ReviewClient({
                   <p className="text-xs text-[#e3ae70]">
                     Destination
                   </p>
-                  <p className="mt-1 break-words text-sm">
+                  <p className="mt-1 break-words text-sm text-white">
                     {trip.dropoff || "—"}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">Date</p>
-                  <p className="mt-1 text-sm">
+                  <p className="text-xs text-[#e3ae70]">
+                    Date
+                  </p>
+                  <p className="mt-1 text-sm text-white">
                     {trip.date || "—"}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">Time</p>
-                  <p className="mt-1 text-sm">
+                  <p className="text-xs text-[#e3ae70]">
+                    Time
+                  </p>
+                  <p className="mt-1 text-sm text-white">
                     {trip.time || "—"}
                   </p>
                 </div>
@@ -225,36 +232,43 @@ export default function ReviewClient({
                   <p className="text-xs text-[#e3ae70]">
                     Passengers
                   </p>
-                  <p className="mt-1 text-sm">
+                  <p className="mt-1 text-sm text-white">
                     {trip.passengers || "—"}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">Luggage</p>
-                  <p className="mt-1 text-sm">
+                  <p className="text-xs text-[#e3ae70]">
+                    Luggage
+                  </p>
+                  <p className="mt-1 text-sm text-white">
                     {trip.luggage || "—"}
                   </p>
                 </div>
               </div>
             </section>
 
-            <section className="rounded-2xl bg-white p-6 shadow-sm">
+            {/* Customer Information */}
+            <section className="rounded-2xl border border-white/10 bg-[#111111] p-6 text-white shadow-sm">
               <h2 className="text-lg font-semibold">
                 Customer Information
               </h2>
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 <div>
-                  <p className="text-xs text-[#999]">Name</p>
-                  <p className="mt-1 text-sm font-medium">
+                  <p className="text-xs text-white/50">
+                    Name
+                  </p>
+                  <p className="mt-1 break-words text-sm font-medium text-white">
                     {customer.firstName} {customer.lastName}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#999]">Customer Type</p>
-                  <p className="mt-1 text-sm font-medium">
+                  <p className="text-xs text-white/50">
+                    Customer Type
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-white">
                     {customer.customerType === "CORPORATE"
                       ? "Corporate"
                       : "Individual"}
@@ -263,33 +277,39 @@ export default function ReviewClient({
 
                 {customer.companyName && (
                   <div>
-                    <p className="text-xs text-[#999]">Company</p>
-                    <p className="mt-1 text-sm font-medium">
+                    <p className="text-xs text-white/50">
+                      Company
+                    </p>
+                    <p className="mt-1 text-sm font-medium text-white">
                       {customer.companyName}
                     </p>
                   </div>
                 )}
 
                 <div>
-                  <p className="text-xs text-[#999]">Email</p>
-                  <p className="mt-1 break-words text-sm font-medium">
+                  <p className="text-xs text-white/50">
+                    Email
+                  </p>
+                  <p className="mt-1 break-words text-sm font-medium text-white">
                     {customer.email}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#999]">Phone</p>
-                  <p className="mt-1 text-sm font-medium">
+                  <p className="text-xs text-white/50">
+                    Phone
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-white">
                     {customer.phone}
                   </p>
                 </div>
 
                 {customer.flightNumber && (
                   <div>
-                    <p className="text-xs text-[#999]">
+                    <p className="text-xs text-white/50">
                       Flight Number
                     </p>
-                    <p className="mt-1 text-sm font-medium">
+                    <p className="mt-1 text-sm font-medium text-white">
                       {customer.flightNumber}
                     </p>
                   </div>
@@ -297,8 +317,10 @@ export default function ReviewClient({
 
                 {customer.airline && (
                   <div>
-                    <p className="text-xs text-[#999]">Airline</p>
-                    <p className="mt-1 text-sm font-medium">
+                    <p className="text-xs text-white/50">
+                      Airline
+                    </p>
+                    <p className="mt-1 text-sm font-medium text-white">
                       {customer.airline}
                     </p>
                   </div>
@@ -306,24 +328,25 @@ export default function ReviewClient({
               </div>
 
               {customer.specialRequests && (
-                <div className="mt-5 border-t pt-4">
-                  <p className="text-xs text-[#999]">
+                <div className="mt-5 border-t border-white/10 pt-4">
+                  <p className="text-xs text-white/50">
                     Special Requests
                   </p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm">
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-white">
                     {customer.specialRequests}
                   </p>
                 </div>
               )}
             </section>
 
-            <section className="rounded-2xl bg-white p-6 shadow-sm">
+            {/* Additional Services */}
+            <section className="rounded-2xl border border-white/10 bg-[#111111] p-6 text-white shadow-sm">
               <h2 className="text-lg font-semibold">
                 Additional Services
               </h2>
 
               {selectedServices.length === 0 ? (
-                <p className="mt-4 text-sm text-[#77716b]">
+                <p className="mt-4 text-sm text-white/60">
                   No additional services selected.
                 </p>
               ) : (
@@ -331,18 +354,18 @@ export default function ReviewClient({
                   {selectedServices.map((service) => (
                     <div
                       key={service.id}
-                      className="flex items-center justify-between gap-4 border-b border-gray-100 pb-3"
+                      className="flex items-center justify-between gap-4 border-b border-white/10 pb-3"
                     >
                       <div>
-                        <p className="text-sm font-medium">
+                        <p className="text-sm font-medium text-white">
                           {service.name}
                         </p>
-                        <p className="mt-1 text-xs text-[#77716b]">
+                        <p className="mt-1 text-xs text-white/50">
                           Quantity: {service.quantity}
                         </p>
                       </div>
 
-                      <p className="text-sm font-semibold">
+                      <p className="text-sm font-semibold text-white">
                         {formatMoney(
                           service.totalCents,
                           service.currency
@@ -353,17 +376,17 @@ export default function ReviewClient({
                 </div>
               )}
 
-              <div className="mt-5 flex items-center justify-between border-t pt-4">
-                <span className="text-sm font-semibold">
+              <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
+                <span className="text-sm font-semibold text-white">
                   Additional Services Subtotal
                 </span>
 
-                <span className="text-lg font-bold text-[#b77d3c]">
+                <span className="text-lg font-bold text-[#e3ae70]">
                   {formatMoney(extrasSubtotal, "CAD")}
                 </span>
               </div>
 
-              <p className="mt-3 text-xs leading-5 text-[#999]">
+              <p className="mt-3 text-xs leading-5 text-white/50">
                 This is an estimated subtotal for additional services.
                 Your complete journey price, taxes and availability
                 will be verified before booking confirmation.
@@ -371,6 +394,7 @@ export default function ReviewClient({
             </section>
           </div>
 
+          {/* Navigation */}
           <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
             <button
               type="button"
@@ -381,7 +405,7 @@ export default function ReviewClient({
                     : "/booking/extras"
                 )
               }
-              className="rounded-full border border-[#d8cec3] px-7 py-3 text-sm font-semibold text-[#55504b] hover:bg-white"
+              className="rounded-full border border-[#d8cec3] px-7 py-3 text-sm font-semibold text-[#55504b] transition hover:bg-white"
             >
               Back to Additional Services
             </button>
@@ -397,6 +421,10 @@ export default function ReviewClient({
           </div>
         </div>
       </section>
+
+      <footer className="bg-[#111111] px-5 py-6 text-center text-xs text-white/50">
+        © {new Date().getFullYear()} Toronto Rio Limo. All rights reserved.
+      </footer>
     </main>
   );
 }

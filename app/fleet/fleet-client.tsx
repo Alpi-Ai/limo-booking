@@ -72,79 +72,20 @@ export default function FleetClient({
       ),
     [vehicles, passengers, luggage]
   );
+
   useEffect(() => {
-    if (!pickup || !dropoff) {
+    if (
+      !pickup ||
+      !dropoff ||
+      availableVehicles.length === 0
+    ) {
+      setQuotes({});
       return;
     }
 
     let cancelled = false;
 
-    async function loadQuotes() {
-      const results = await Promise.all(
-        availableVehicles.map(async (vehicle) => {
-          try {
-            const response = await fetch(
-              "/api/booking/quote",
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  vehicleId: vehicle.id,
-                  pickup,
-                  dropoff,
-                  extras: [],
-                }),
-              }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok) {
-              throw new Error(
-                data.error || "Price calculation failed."
-              );
-            }
-
-            return {
-              vehicleId: vehicle.id,
-              state: {
-                loading: false,
-                quote: data as Quote,
-                error: null,
-              } satisfies QuoteState,
-            };
-          } catch (error) {
-            return {
-              vehicleId: vehicle.id,
-              state: {
-                loading: false,
-                quote: null,
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : "Price calculation failed.",
-              } satisfies QuoteState,
-            };
-          }
-        })
-      );
-
-      if (cancelled) return;
-
-      setQuotes((previous) => {
-        const updated = { ...previous };
-
-        for (const result of results) {
-          updated[result.vehicleId] = result.state;
-        }
-
-        return updated;
-      });
-    }
-
-    setQuotes(
+    const initialQuotes: Record<string, QuoteState> =
       Object.fromEntries(
         availableVehicles.map((vehicle) => [
           vehicle.id,
@@ -154,8 +95,111 @@ export default function FleetClient({
             error: null,
           },
         ])
-      )
-    );
+      );
+
+    setQuotes(initialQuotes);
+
+    async function loadQuotes() {
+      try {
+        const response = await fetch(
+          "/api/booking/quotes",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              pickup,
+              dropoff,
+              vehicleIds: availableVehicles.map(
+                (vehicle) => vehicle.id
+              ),
+            }),
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.error || "Price calculation failed."
+          );
+        }
+
+        if (!Array.isArray(data.quotes)) {
+          throw new Error(
+            "Unexpected quote response."
+          );
+        }
+
+        if (cancelled) return;
+
+        const nextQuotes: Record<string, QuoteState> = {};
+
+        for (const vehicle of availableVehicles) {
+          const item = data.quotes.find(
+            (quote: any) =>
+              quote.vehicleId === vehicle.id
+          );
+
+          if (
+            !item ||
+            item.error ||
+            !Number.isFinite(item.totalCents) ||
+            item.totalCents < 0 ||
+            typeof item.currency !== "string" ||
+            !Number.isFinite(item.distanceKm) ||
+            !Number.isFinite(item.durationMinutes)
+          ) {
+            nextQuotes[vehicle.id] = {
+              loading: false,
+              quote: null,
+              error:
+                item?.error ||
+                "A valid price was not returned.",
+            };
+
+            continue;
+          }
+
+          nextQuotes[vehicle.id] = {
+            loading: false,
+            quote: {
+              currency: item.currency,
+              distanceKm: item.distanceKm,
+              durationMinutes: item.durationMinutes,
+              totalCents: item.totalCents,
+              isLongDistance: item.isLongDistance,
+              longDistanceWarningKm:
+                item.longDistanceWarningKm,
+            },
+            error: null,
+          };
+        }
+
+        setQuotes(nextQuotes);
+      } catch (error) {
+        if (cancelled) return;
+
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Price calculation failed.";
+
+        setQuotes(
+          Object.fromEntries(
+            availableVehicles.map((vehicle) => [
+              vehicle.id,
+              {
+                loading: false,
+                quote: null,
+                error: message,
+              },
+            ])
+          )
+        );
+      }
+    }
 
     void loadQuotes();
 
@@ -191,6 +235,7 @@ export default function FleetClient({
       );
     } catch {
       setSelectingVehicle(null);
+
       alert(
         "Your price quote could not be saved. Please try again."
       );
@@ -201,10 +246,18 @@ export default function FleetClient({
     amountCents: number,
     currency: string
   ) {
-    return new Intl.NumberFormat("en-CA", {
-      style: "currency",
-      currency,
-    }).format(amountCents / 100);
+    if (!Number.isFinite(amountCents)) {
+      return "Price unavailable";
+    }
+
+    try {
+      return new Intl.NumberFormat("en-CA", {
+        style: "currency",
+        currency,
+      }).format(amountCents / 100);
+    } catch {
+      return `${(amountCents / 100).toFixed(2)} ${currency}`;
+    }
   }
 
   return (
@@ -259,6 +312,7 @@ export default function FleetClient({
                   <p className="text-xs text-[#e3ae70]">
                     {label}
                   </p>
+
                   <p className="mt-2 break-words text-sm font-semibold text-white">
                     {value}
                   </p>
