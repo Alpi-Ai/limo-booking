@@ -1,18 +1,10 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { prisma } from "../../../lib/prisma";
 import ExtrasSelectionForm from "./extras-selection-form";
 
 type SearchParams = {
   [key: string]: string | string[] | undefined;
-};
-
-const vehicleNames: Record<string, string> = {
-  escalade: "Cadillac Escalade",
-  navigator: "Lincoln Navigator",
-  suburban: "Chevrolet Suburban",
-  yukon: "GMC Yukon",
-  "e-class": "Mercedes-Benz E-Class",
-  sprinter: "Mercedes-Benz Sprinter",
 };
 
 export default async function ExtrasPage({
@@ -25,13 +17,34 @@ export default async function ExtrasPage({
   const vehicleId =
     typeof params.vehicle === "string" ? params.vehicle : "";
 
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      vehicleId
+    )
+  ) {
+    notFound();
+  }
+
+  const vehicle = await prisma.vehicle.findFirst({
+    where: {
+      id: vehicleId,
+      status: "ACTIVE",
+    },
+    select: {
+      brand: true,
+      model: true,
+    },
+  });
+
+  if (!vehicle) {
+    notFound();
+  }
+
   const pickup =
     typeof params.pickup === "string" ? params.pickup : "—";
 
   const dropoff =
     typeof params.dropoff === "string" ? params.dropoff : "—";
-
-  const vehicleName = vehicleNames[vehicleId] || "Selected Vehicle";
 
   const extraServices = await prisma.extraService.findMany({
     where: {
@@ -101,7 +114,7 @@ export default async function ExtrasPage({
             </p>
 
             <h2 className="mt-3 text-xl font-semibold">
-              {vehicleName}
+              {vehicle.brand} {vehicle.model}
             </h2>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">

@@ -122,7 +122,7 @@ export default function Contact() {
                 style={{
                   border: 0,
                   minHeight: "350px",
-                  filter: "grayscale(100%) brightness(0.75)",
+                
                 }}
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
