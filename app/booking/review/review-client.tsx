@@ -33,7 +33,20 @@ type Props = {
   queryString: string;
 };
 
-function formatMoney(amountCents: number, currency: string) {
+type CheckoutResult = {
+  success?: boolean;
+  checkoutUrl?: string;
+  bookingReference?: string;
+  bookingGroupId?: string;
+  bookingId?: string;
+  paymentId?: string;
+  status?: string;
+  currency?: string;
+  totalCents?: number;
+  error?: string;
+};
+
+function formatMoney(amountCents: number, currency = "CAD") {
   return new Intl.NumberFormat("en-CA", {
     style: "currency",
     currency,
@@ -50,12 +63,12 @@ export default function ReviewClient({
   const [draft, setDraft] = useState<BookingDraft | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
     try {
-      const storedDraft = sessionStorage.getItem(
-        "torontoRioBookingDraft"
-      );
+      const storedDraft = sessionStorage.getItem("torontoRioBookingDraft");
 
       if (!storedDraft) {
         setError(
@@ -73,6 +86,11 @@ export default function ReviewClient({
         return;
       }
 
+      if (!parsed.vehicle.id) {
+        setError("Your selected vehicle could not be identified.");
+        return;
+      }
+
       setDraft(parsed);
     } catch {
       setError("Your booking information could not be loaded.");
@@ -82,20 +100,20 @@ export default function ReviewClient({
   }, []);
 
   const selectedServices = useMemo(() => {
-    if (!draft?.extras) return [];
+    if (!draft?.extras?.length) return [];
 
     return draft.extras
       .map((extra) => {
-        const service = services.find(
-          (item) => item.id === extra.id
-        );
+        const service = services.find((item) => item.id === extra.id);
 
-        if (!service || extra.quantity <= 0) return null;
+        if (!service || !Number.isFinite(extra.quantity) || extra.quantity <= 0) {
+          return null;
+        }
 
         const quantity =
           service.pricingType === "FIXED"
             ? 1
-            : Math.min(extra.quantity, 100);
+            : Math.min(Math.floor(extra.quantity), 100);
 
         return {
           ...service,
@@ -105,13 +123,85 @@ export default function ReviewClient({
             (service.pricingType === "PER_UNIT" ? quantity : 1),
         };
       })
-      .filter((item) => item !== null);
+      .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [draft, services]);
 
   const extrasSubtotal = selectedServices.reduce(
     (total, service) => total + service.totalCents,
     0
   );
+
+  async function handleCheckout() {
+    if (!draft || saving) return;
+
+    setSaving(true);
+    setSaveError("");
+
+    try {
+      const response = await fetch("/api/booking/checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        cache: "no-store",
+        body: JSON.stringify({
+          trip: draft.trip,
+          customer: draft.customer,
+          vehicle: draft.vehicle,
+          extras: draft.extras ?? [],
+        }),
+      });
+
+      let result: CheckoutResult;
+
+      try {
+        result = (await response.json()) as CheckoutResult;
+      } catch {
+        throw new Error("The server returned an invalid response.");
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          result.error || "Could not start secure checkout. Please try again."
+        );
+      }
+
+      if (!result.checkoutUrl) {
+        throw new Error(
+          result.error || "Stripe did not return a checkout URL."
+        );
+      }
+
+      if (!result.checkoutUrl.startsWith("https://")) {
+        throw new Error("The payment URL is invalid.");
+      }
+
+      sessionStorage.setItem(
+        "torontoRioSavedBooking",
+        JSON.stringify({
+          bookingReference: result.bookingReference,
+          bookingGroupId: result.bookingGroupId,
+          bookingId: result.bookingId,
+          paymentId: result.paymentId,
+          status: result.status,
+          currency: result.currency || "CAD",
+          totalCents: result.totalCents,
+          savedAt: new Date().toISOString(),
+        })
+      );
+
+      // Stripe hosted checkout
+      window.location.assign(result.checkoutUrl);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Unable to start payment. Please try again."
+      );
+
+      setSaving(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -131,13 +221,11 @@ export default function ReviewClient({
             Reservation Not Found
           </h1>
 
-          <p className="mt-3 text-sm text-white/60">
-            {error}
-          </p>
+          <p className="mt-3 text-sm text-white/60">{error}</p>
 
           <Link
             href="/"
-            className="mt-6 inline-block rounded-full bg-[#e3ae70] px-6 py-3 text-sm font-semibold text-[#171717] transition hover:bg-[#efbd83]"
+            className="mt-6 inline-block rounded-full bg-[#e3ae70] px-6 py-3 text-sm font-semibold text-[#171717]"
           >
             Return Home
           </Link>
@@ -177,98 +265,74 @@ export default function ReviewClient({
           </h1>
 
           <p className="mt-3 text-sm text-[#77716b]">
-            Please check your information before continuing.
+            Please check your information before continuing to payment.
           </p>
 
           <div className="mt-8 space-y-5">
             {/* Journey Details */}
-            <section className="rounded-2xl border border-white/10 bg-[#111111] p-6 text-white shadow-sm">
+            <section className="rounded-2xl bg-[#111111] p-6 text-white shadow-sm">
               <p className="text-xs font-bold uppercase tracking-widest text-[#e3ae70]">
                 Journey Details
               </p>
 
               <h2 className="mt-3 text-xl font-semibold">
-                {vehicleName}
+                {draft.vehicle?.name || vehicleName}
               </h2>
 
               <div className="mt-5 grid gap-5 sm:grid-cols-2">
                 <div>
-                  <p className="text-xs text-[#e3ae70]">
-                    Pickup
-                  </p>
-                  <p className="mt-1 break-words text-sm text-white">
+                  <p className="text-xs text-[#e3ae70]">Pickup</p>
+                  <p className="mt-1 break-words text-sm">
                     {trip.pickup || "—"}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">
-                    Destination
-                  </p>
-                  <p className="mt-1 break-words text-sm text-white">
+                  <p className="text-xs text-[#e3ae70]">Destination</p>
+                  <p className="mt-1 break-words text-sm">
                     {trip.dropoff || "—"}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">
-                    Date
-                  </p>
-                  <p className="mt-1 text-sm text-white">
-                    {trip.date || "—"}
-                  </p>
+                  <p className="text-xs text-[#e3ae70]">Date</p>
+                  <p className="mt-1 text-sm">{trip.date || "—"}</p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">
-                    Time
-                  </p>
-                  <p className="mt-1 text-sm text-white">
-                    {trip.time || "—"}
-                  </p>
+                  <p className="text-xs text-[#e3ae70]">Time</p>
+                  <p className="mt-1 text-sm">{trip.time || "—"}</p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">
-                    Passengers
-                  </p>
-                  <p className="mt-1 text-sm text-white">
-                    {trip.passengers || "—"}
-                  </p>
+                  <p className="text-xs text-[#e3ae70]">Passengers</p>
+                  <p className="mt-1 text-sm">{trip.passengers || "—"}</p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#e3ae70]">
-                    Luggage
-                  </p>
-                  <p className="mt-1 text-sm text-white">
-                    {trip.luggage || "—"}
-                  </p>
+                  <p className="text-xs text-[#e3ae70]">Luggage</p>
+                  <p className="mt-1 text-sm">{trip.luggage || "—"}</p>
                 </div>
               </div>
             </section>
 
             {/* Customer Information */}
-            <section className="rounded-2xl border border-white/10 bg-[#111111] p-6 text-white shadow-sm">
+            <section className="rounded-2xl bg-[#111111] p-6 text-white shadow-sm">
               <h2 className="text-lg font-semibold">
                 Customer Information
               </h2>
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 <div>
-                  <p className="text-xs text-white/50">
-                    Name
-                  </p>
-                  <p className="mt-1 break-words text-sm font-medium text-white">
+                  <p className="text-xs text-white/50">Name</p>
+                  <p className="mt-1 text-sm font-medium">
                     {customer.firstName} {customer.lastName}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-white/50">
-                    Customer Type
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-white">
+                  <p className="text-xs text-white/50">Customer Type</p>
+                  <p className="mt-1 text-sm font-medium">
                     {customer.customerType === "CORPORATE"
                       ? "Corporate"
                       : "Individual"}
@@ -277,39 +341,31 @@ export default function ReviewClient({
 
                 {customer.companyName && (
                   <div>
-                    <p className="text-xs text-white/50">
-                      Company
-                    </p>
-                    <p className="mt-1 text-sm font-medium text-white">
+                    <p className="text-xs text-white/50">Company</p>
+                    <p className="mt-1 text-sm font-medium">
                       {customer.companyName}
                     </p>
                   </div>
                 )}
 
                 <div>
-                  <p className="text-xs text-white/50">
-                    Email
-                  </p>
-                  <p className="mt-1 break-words text-sm font-medium text-white">
+                  <p className="text-xs text-white/50">Email</p>
+                  <p className="mt-1 break-words text-sm font-medium">
                     {customer.email}
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-white/50">
-                    Phone
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-white">
+                  <p className="text-xs text-white/50">Phone</p>
+                  <p className="mt-1 text-sm font-medium">
                     {customer.phone}
                   </p>
                 </div>
 
                 {customer.flightNumber && (
                   <div>
-                    <p className="text-xs text-white/50">
-                      Flight Number
-                    </p>
-                    <p className="mt-1 text-sm font-medium text-white">
+                    <p className="text-xs text-white/50">Flight Number</p>
+                    <p className="mt-1 text-sm font-medium">
                       {customer.flightNumber}
                     </p>
                   </div>
@@ -317,10 +373,8 @@ export default function ReviewClient({
 
                 {customer.airline && (
                   <div>
-                    <p className="text-xs text-white/50">
-                      Airline
-                    </p>
-                    <p className="mt-1 text-sm font-medium text-white">
+                    <p className="text-xs text-white/50">Airline</p>
+                    <p className="mt-1 text-sm font-medium">
                       {customer.airline}
                     </p>
                   </div>
@@ -332,7 +386,7 @@ export default function ReviewClient({
                   <p className="text-xs text-white/50">
                     Special Requests
                   </p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm text-white">
+                  <p className="mt-1 whitespace-pre-wrap text-sm">
                     {customer.specialRequests}
                   </p>
                 </div>
@@ -340,7 +394,7 @@ export default function ReviewClient({
             </section>
 
             {/* Additional Services */}
-            <section className="rounded-2xl border border-white/10 bg-[#111111] p-6 text-white shadow-sm">
+            <section className="rounded-2xl bg-[#111111] p-6 text-white shadow-sm">
               <h2 className="text-lg font-semibold">
                 Additional Services
               </h2>
@@ -357,7 +411,7 @@ export default function ReviewClient({
                       className="flex items-center justify-between gap-4 border-b border-white/10 pb-3"
                     >
                       <div>
-                        <p className="text-sm font-medium text-white">
+                        <p className="text-sm font-medium">
                           {service.name}
                         </p>
                         <p className="mt-1 text-xs text-white/50">
@@ -365,7 +419,7 @@ export default function ReviewClient({
                         </p>
                       </div>
 
-                      <p className="text-sm font-semibold text-white">
+                      <p className="text-sm font-semibold">
                         {formatMoney(
                           service.totalCents,
                           service.currency
@@ -377,24 +431,36 @@ export default function ReviewClient({
               )}
 
               <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
-                <span className="text-sm font-semibold text-white">
+                <span className="text-sm font-semibold">
                   Additional Services Subtotal
                 </span>
 
                 <span className="text-lg font-bold text-[#e3ae70]">
-                  {formatMoney(extrasSubtotal, "CAD")}
+                  {formatMoney(extrasSubtotal)}
                 </span>
               </div>
 
               <p className="mt-3 text-xs leading-5 text-white/50">
-                This is an estimated subtotal for additional services.
-                Your complete journey price, taxes and availability
-                will be verified before booking confirmation.
+                The complete journey price and taxes will be recalculated
+                and verified by the server before payment.
               </p>
             </section>
           </div>
 
-          {/* Navigation */}
+          {/* Checkout Error */}
+          {saveError && (
+            <div
+              role="alert"
+              className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+            >
+              <p className="font-semibold">
+                Checkout could not be started
+              </p>
+              <p className="mt-1">{saveError}</p>
+            </div>
+          )}
+
+          {/* Actions */}
           <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
             <button
               type="button"
@@ -405,20 +471,27 @@ export default function ReviewClient({
                     : "/booking/extras"
                 )
               }
-              className="rounded-full border border-[#d8cec3] px-7 py-3 text-sm font-semibold text-[#55504b] transition hover:bg-white"
+              disabled={saving}
+              className="rounded-full border border-[#d8cec3] px-7 py-3 text-sm font-semibold text-[#55504b] disabled:opacity-50"
             >
               Back to Additional Services
             </button>
 
             <button
               type="button"
-              disabled
-              title="The booking confirmation step is being prepared."
-              className="cursor-not-allowed rounded-full bg-[#e3ae70] px-8 py-3 text-sm font-semibold text-[#171717] opacity-60"
+              onClick={handleCheckout}
+              disabled={saving}
+              className="rounded-full bg-[#e3ae70] px-8 py-3 text-sm font-semibold text-[#171717] transition hover:bg-[#efbd83] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Continue to Booking
+              {saving
+                ? "Redirecting to Secure Payment..."
+                : "Pay Securely"}
             </button>
           </div>
+
+          <p className="mt-4 text-center text-xs text-[#77716b]">
+            Secure payment powered by Stripe.
+          </p>
         </div>
       </section>
 

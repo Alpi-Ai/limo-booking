@@ -1,3 +1,4 @@
+import Link from "next/link";
 export default function Navbar() {
   return (
     <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-[#111111] text-white shadow-[0_4px_15px_rgba(0,0,0,0.12)]">
@@ -68,7 +69,9 @@ export default function Navbar() {
           <button
             className="hidden text-[12px] font-semibold text-[#e3ae70] transition-colors duration-300 hover:text-[#c58b48] sm:block"
           >
+            <Link href="/login">
             Sign In
+            </Link>
           </button>
 
           <a

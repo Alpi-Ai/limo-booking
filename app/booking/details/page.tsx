@@ -1,4 +1,3 @@
-
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import BookingDetailsForm from "./booking-details-form";
@@ -38,9 +37,15 @@ export default async function BookingDetailsPage({
       id: vehicleId,
       status: "ACTIVE",
     },
-    select: {
-      brand: true,
-      model: true,
+    include: {
+      category: true,
+      pricingRules: {
+        where: {
+          type: "PER_KILOMETER",
+          isActive: true,
+        },
+        take: 1,
+      },
     },
   });
 
@@ -50,10 +55,14 @@ export default async function BookingDetailsPage({
 
   const selectedVehicleName = `${vehicle.brand} ${vehicle.model}`;
 
+  const priceCentsPerKm =
+    vehicle.pricingRules[0]?.amountCents ?? null;
+
   return (
     <BookingDetailsForm
       tripData={tripData}
       selectedVehicleName={selectedVehicleName}
+      priceCentsPerKm={priceCentsPerKm}
     />
   );
 }

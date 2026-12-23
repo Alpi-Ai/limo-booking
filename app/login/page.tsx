@@ -31,17 +31,21 @@ export default function LoginPage() {
         return;
       }
 
-      const session = await getSession();
+    const session = await getSession();
+    const role = session?.user?.role;
 
-      if (session?.user.role === "ADMIN") {
-        router.replace("/admin");
-      } else if (session?.user.role === "DRIVER") {
-        router.replace("/driver");
-      } else {
-        router.replace("/");
-      }
+    if (role === "ADMIN") {
+      router.replace("/admin");
+    } else if (role === "DRIVER") {
+      router.replace("/driver");
+    } else if (role === "CUSTOMER") {
+      router.replace("/");
+    } else {
+      setError("Your account does not have an authorized role.");
+      return;
+    }
 
-      router.refresh();
+    router.refresh();
     } catch {
       setError("An error occurred while signing in. Please try again.");
     } finally {

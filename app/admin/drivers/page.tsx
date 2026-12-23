@@ -1,4 +1,3 @@
-
 import { redirect } from "next/navigation";
 import { auth } from "../../../auth";
 import { prisma } from "../../../lib/prisma";
@@ -11,6 +10,18 @@ export default async function DriversPage() {
   const session = await auth();
 
   if (!session?.user || session.user.role !== "ADMIN") {
+    redirect("/login");
+  }
+
+  const admin = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: {
+      role: true,
+      isActive: true,
+    },
+  });
+
+  if (!admin || admin.role !== "ADMIN" || !admin.isActive) {
     redirect("/login");
   }
 
@@ -85,6 +96,7 @@ export default async function DriversPage() {
               maxLength={80}
               className="rounded-lg border border-[#ded5cc] px-4 py-3 text-sm outline-none focus:border-[#c58b48]"
             />
+
             <input
               name="lastName"
               placeholder="Last name"
@@ -93,6 +105,7 @@ export default async function DriversPage() {
               maxLength={80}
               className="rounded-lg border border-[#ded5cc] px-4 py-3 text-sm outline-none focus:border-[#c58b48]"
             />
+
             <input
               name="phone"
               type="tel"
@@ -102,6 +115,7 @@ export default async function DriversPage() {
               maxLength={30}
               className="rounded-lg border border-[#ded5cc] px-4 py-3 text-sm outline-none focus:border-[#c58b48]"
             />
+
             <input
               name="email"
               type="email"
@@ -110,6 +124,7 @@ export default async function DriversPage() {
               maxLength={254}
               className="rounded-lg border border-[#ded5cc] px-4 py-3 text-sm outline-none focus:border-[#c58b48]"
             />
+
             <input
               name="password"
               type="password"
@@ -153,26 +168,31 @@ export default async function DriversPage() {
                     <th className="px-6 py-4">Update</th>
                   </tr>
                 </thead>
+
                 <tbody className="divide-y divide-[#eee5dd]">
                   {drivers.map((driver) => (
                     <tr key={driver.id}>
                       <td className="px-6 py-4 font-semibold">
                         {driver.firstName} {driver.lastName}
                       </td>
+
                       <td className="px-6 py-4">
                         <p>{driver.user.email}</p>
                         <p className="mt-1 text-xs text-[#77716b]">
                           {driver.phone}
                         </p>
                       </td>
+
                       <td className="px-6 py-4">
                         {driver._count.assignments}
                       </td>
+
                       <td className="px-6 py-4">
                         <span className="rounded-full bg-[#f7f2ed] px-3 py-1 text-xs font-semibold">
                           {driver.status}
                         </span>
                       </td>
+
                       <td className="px-6 py-4">
                         <form action={updateDriverStatus} className="flex gap-2">
                           <input
@@ -180,6 +200,7 @@ export default async function DriversPage() {
                             name="driverId"
                             value={driver.id}
                           />
+
                           <select
                             name="status"
                             defaultValue={driver.status}
@@ -189,6 +210,7 @@ export default async function DriversPage() {
                             <option value="INACTIVE">Inactive</option>
                             <option value="ON_LEAVE">On Leave</option>
                           </select>
+
                           <button
                             type="submit"
                             className="rounded-lg bg-[#111111] px-3 py-2 text-xs font-semibold text-[#e3ae70]"

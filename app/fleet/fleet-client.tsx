@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useState, useMemo } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,21 +15,6 @@ type FleetVehicle = {
   image: string;
 };
 
-type Quote = {
-  currency: string;
-  distanceKm: number;
-  durationMinutes: number;
-  totalCents: number;
-  isLongDistance?: boolean;
-  longDistanceWarningKm?: number;
-};
-
-type QuoteState = {
-  loading: boolean;
-  quote: Quote | null;
-  error: string | null;
-};
-
 type Props = {
   vehicles: FleetVehicle[];
   tripData: Record<string, string>;
@@ -40,10 +25,6 @@ export default function FleetClient({
   tripData,
 }: Props) {
   const router = useRouter();
-
-  const [quotes, setQuotes] = useState<
-    Record<string, QuoteState>
-  >({});
 
   const [selectingVehicle, setSelectingVehicle] =
     useState<string | null>(null);
@@ -73,162 +54,38 @@ export default function FleetClient({
     [vehicles, passengers, luggage]
   );
 
-  useEffect(() => {
+  function formatRate(priceCents: number | null) {
     if (
-      !pickup ||
-      !dropoff ||
-      availableVehicles.length === 0
+      priceCents === null ||
+      !Number.isFinite(priceCents) ||
+      priceCents < 0
     ) {
-      setQuotes({});
-      return;
+      return "On Request";
     }
 
-    let cancelled = false;
-
-    const initialQuotes: Record<string, QuoteState> =
-      Object.fromEntries(
-        availableVehicles.map((vehicle) => [
-          vehicle.id,
-          {
-            loading: true,
-            quote: null,
-            error: null,
-          },
-        ])
-      );
-
-    setQuotes(initialQuotes);
-
-    async function loadQuotes() {
-      try {
-        const response = await fetch(
-          "/api/booking/quotes",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              pickup,
-              dropoff,
-              vehicleIds: availableVehicles.map(
-                (vehicle) => vehicle.id
-              ),
-            }),
-          }
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            data.error || "Price calculation failed."
-          );
-        }
-
-        if (!Array.isArray(data.quotes)) {
-          throw new Error(
-            "Unexpected quote response."
-          );
-        }
-
-        if (cancelled) return;
-
-        const nextQuotes: Record<string, QuoteState> = {};
-
-        for (const vehicle of availableVehicles) {
-          const item = data.quotes.find(
-            (quote: any) =>
-              quote.vehicleId === vehicle.id
-          );
-
-          if (
-            !item ||
-            item.error ||
-            !Number.isFinite(item.totalCents) ||
-            item.totalCents < 0 ||
-            typeof item.currency !== "string" ||
-            !Number.isFinite(item.distanceKm) ||
-            !Number.isFinite(item.durationMinutes)
-          ) {
-            nextQuotes[vehicle.id] = {
-              loading: false,
-              quote: null,
-              error:
-                item?.error ||
-                "A valid price was not returned.",
-            };
-
-            continue;
-          }
-
-          nextQuotes[vehicle.id] = {
-            loading: false,
-            quote: {
-              currency: item.currency,
-              distanceKm: item.distanceKm,
-              durationMinutes: item.durationMinutes,
-              totalCents: item.totalCents,
-              isLongDistance: item.isLongDistance,
-              longDistanceWarningKm:
-                item.longDistanceWarningKm,
-            },
-            error: null,
-          };
-        }
-
-        setQuotes(nextQuotes);
-      } catch (error) {
-        if (cancelled) return;
-
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Price calculation failed.";
-
-        setQuotes(
-          Object.fromEntries(
-            availableVehicles.map((vehicle) => [
-              vehicle.id,
-              {
-                loading: false,
-                quote: null,
-                error: message,
-              },
-            ])
-          )
-        );
-      }
-    }
-
-    void loadQuotes();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [pickup, dropoff, availableVehicles]);
+    return new Intl.NumberFormat("en-CA", {
+      style: "currency",
+      currency: "CAD",
+    }).format(priceCents / 100);
+  }
 
   function selectVehicle(vehicle: FleetVehicle) {
-    const quoteState = quotes[vehicle.id];
-    const quote = quoteState?.quote;
-
-    if (!quote) return;
-
     try {
-      sessionStorage.setItem(
-        "torontoRioSelectedQuote",
-        JSON.stringify({
-          vehicleId: vehicle.id,
-          vehicleName: vehicle.name,
-          ...quote,
-          savedAt: new Date().toISOString(),
-        })
-      );
-
       setSelectingVehicle(vehicle.id);
 
       const params = new URLSearchParams(tripData);
+
       params.set("vehicle", vehicle.id);
+
+      sessionStorage.setItem(
+        "torontoRioSelectedVehicle",
+        JSON.stringify({
+          vehicleId: vehicle.id,
+          vehicleName: vehicle.name,
+          priceCents: vehicle.priceCents,
+          savedAt: new Date().toISOString(),
+        })
+      );
 
       router.push(
         `/booking/details?${params.toString()}`
@@ -237,26 +94,8 @@ export default function FleetClient({
       setSelectingVehicle(null);
 
       alert(
-        "Your price quote could not be saved. Please try again."
+        "Your vehicle selection could not be saved. Please try again."
       );
-    }
-  }
-
-  function formatMoney(
-    amountCents: number,
-    currency: string
-  ) {
-    if (!Number.isFinite(amountCents)) {
-      return "Price unavailable";
-    }
-
-    try {
-      return new Intl.NumberFormat("en-CA", {
-        style: "currency",
-        currency,
-      }).format(amountCents / 100);
-    } catch {
-      return `${(amountCents / 100).toFixed(2)} ${currency}`;
     }
   }
 
@@ -294,6 +133,7 @@ export default function FleetClient({
             </p>
           </div>
 
+          {/* TRIP SUMMARY */}
           <div className="mb-10 rounded-[24px] bg-[#111111] p-6 shadow-[0_12px_30px_rgba(0,0,0,0.12)] sm:p-8">
             <p className="mb-6 text-[11px] font-bold uppercase tracking-[0.22em] text-[#e3ae70]">
               Trip Summary
@@ -321,6 +161,7 @@ export default function FleetClient({
             </div>
           </div>
 
+          {/* VEHICLES */}
           <div className="mb-6 flex items-center justify-between">
             <h2 className="text-xl font-semibold">
               Available Vehicles
@@ -350,111 +191,71 @@ export default function FleetClient({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-              {availableVehicles.map((vehicle) => {
-                const quoteState = quotes[vehicle.id];
-                const quote = quoteState?.quote;
+              {availableVehicles.map((vehicle) => (
+                <article
+                  key={vehicle.id}
+                  className="group flex h-full flex-col overflow-hidden rounded-[14px] border border-white/[0.06] bg-[#111111] shadow-[0_8px_25px_rgba(0,0,0,0.10)] transition-all duration-300 hover:-translate-y-1 hover:border-[#e3ae70]/40 hover:shadow-[0_15px_35px_rgba(0,0,0,0.18)]"
+                >
+                  <div className="relative h-[190px] w-full shrink-0 overflow-hidden border-b border-white/[0.06] bg-[#191919]">
+                    <Image
+                      src={vehicle.image}
+                      alt={vehicle.name}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 33vw"
+                      className="object-cover object-center transition-transform duration-700 group-hover:scale-[1.04]"
+                    />
+                  </div>
 
-                return (
-                  <article
-                    key={vehicle.id}
-                    className="group flex h-full flex-col overflow-hidden rounded-[14px] border border-white/[0.06] bg-[#111111] shadow-[0_8px_25px_rgba(0,0,0,0.10)] transition-all duration-300 hover:-translate-y-1 hover:border-[#e3ae70]/40 hover:shadow-[0_15px_35px_rgba(0,0,0,0.18)]"
-                  >
-                    <div className="relative h-[190px] w-full shrink-0 overflow-hidden border-b border-white/[0.06] bg-[#191919]">
-                      <Image
-                        src={vehicle.image}
-                        alt={vehicle.name}
-                        fill
-                        sizes="(max-width: 768px) 100vw, 33vw"
-                        className="object-cover object-center transition-transform duration-700 group-hover:scale-[1.04]"
-                      />
+                  <div className="flex flex-1 flex-col p-5 sm:p-6">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e3ae70]">
+                      {vehicle.category}
+                    </p>
+
+                    <h3 className="mt-2 min-h-[26px] text-[19px] font-semibold tracking-tight text-white">
+                      {vehicle.name}
+                    </h3>
+
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <span className="rounded-full border border-white/[0.09] bg-[#202020] px-3 py-1.5 text-[10px] font-medium text-white/75">
+                        ♙ {vehicle.passengers} Passengers
+                      </span>
+
+                      <span className="rounded-full border border-white/[0.09] bg-[#202020] px-3 py-1.5 text-[10px] font-medium text-white/75">
+                        ▣ {vehicle.luggage} Bags
+                      </span>
                     </div>
 
-                    <div className="flex flex-1 flex-col p-5 sm:p-6">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#e3ae70]">
-                        {vehicle.category}
+                    <div className="my-5 h-px bg-white/[0.09]" />
+
+                    <div className="mb-5">
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-white/45">
+                        Rate per kilometre
                       </p>
 
-                      <h3 className="mt-2 min-h-[26px] text-[19px] font-semibold tracking-tight text-white">
-                        {vehicle.name}
-                      </h3>
+                      <p className="mt-1 text-2xl font-bold tracking-tight text-[#e3ae70]">
+                        {formatRate(vehicle.priceCents)}
 
-                      <div className="mt-4 flex flex-wrap items-center gap-2">
-                        <span className="rounded-full border border-white/[0.09] bg-[#202020] px-3 py-1.5 text-[10px] font-medium text-white/75">
-                          ♙ {vehicle.passengers} Passengers
-                        </span>
-
-                        <span className="rounded-full border border-white/[0.09] bg-[#202020] px-3 py-1.5 text-[10px] font-medium text-white/75">
-                          ▣ {vehicle.luggage} Bags
-                        </span>
-                      </div>
-
-                      <div className="my-5 h-px bg-white/[0.09]" />
-
-                      <div className="mb-5">
-                        <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-white/45">
-                          Estimated Trip Price
-                        </p>
-
-                        {quoteState?.loading && (
-                          <p className="mt-2 text-sm text-white/60">
-                            Calculating route and price...
-                          </p>
+                        {vehicle.priceCents !== null && (
+                          <span className="ml-1 text-xs font-normal text-white/50">
+                            / km
+                          </span>
                         )}
-
-                        {quote && (
-                          <>
-                            <p className="mt-1 text-2xl font-bold tracking-tight text-[#e3ae70]">
-                              {formatMoney(
-                                quote.totalCents,
-                                quote.currency
-                              )}
-                            </p>
-
-                            <p className="mt-2 text-xs text-white/55">
-                              {quote.distanceKm.toFixed(2)} km
-                              {" · "}
-                              {quote.durationMinutes} min
-                            </p>
-
-                            {quote.isLongDistance && (
-                              <p className="mt-2 text-xs text-amber-300">
-                                Long-distance journey
-                              </p>
-                            )}
-                          </>
-                        )}
-
-                        {quoteState?.error && (
-                          <p className="mt-2 text-xs text-red-300">
-                            {quoteState.error}
-                          </p>
-                        )}
-
-                        {!quoteState && (
-                          <p className="mt-2 text-sm text-white/60">
-                            Waiting for price calculation...
-                          </p>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={
-                          !quote ||
-                          quoteState?.loading === true ||
-                          selectingVehicle !== null
-                        }
-                        onClick={() => selectVehicle(vehicle)}
-                        className="mt-auto flex h-11 w-full items-center justify-center rounded-full bg-[#e3ae70] px-5 text-xs font-semibold text-[#171717] transition-all duration-300 hover:bg-[#c58b48] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {selectingVehicle === vehicle.id
-                          ? "Continuing..."
-                          : "Select Vehicle →"}
-                      </button>
+                      </p>
                     </div>
-                  </article>
-                );
-              })}
+
+                    <button
+                      type="button"
+                      disabled={selectingVehicle !== null}
+                      onClick={() => selectVehicle(vehicle)}
+                      className="mt-auto flex h-11 w-full items-center justify-center rounded-full bg-[#e3ae70] px-5 text-xs font-semibold text-[#171717] transition-all duration-300 hover:bg-[#c58b48] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {selectingVehicle === vehicle.id
+                        ? "Continuing..."
+                        : "Select Vehicle →"}
+                    </button>
+                  </div>
+                </article>
+              ))}
             </div>
           )}
 

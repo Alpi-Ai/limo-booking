@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 type Props = {
   tripData: Record<string, string>;
   selectedVehicleName: string;
+  priceCentsPerKm: number | null;
 };
 
 const inputClass =
@@ -16,6 +17,7 @@ const inputClass =
 export default function BookingDetailsForm({
   tripData,
   selectedVehicleName,
+  priceCentsPerKm,
 }: Props) {
   const router = useRouter();
 

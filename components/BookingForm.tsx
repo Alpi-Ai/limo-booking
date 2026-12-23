@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
 
 type SelectedPlace = {
@@ -13,6 +14,200 @@ type PlaceSuggestion = {
   placePrediction: any;
 };
 
+type Field = "pickup" | "dropoff";
+
+const TIME_ZONE = "America/Toronto";
+const MINIMUM_NOTICE_HOURS = 2;
+const MAX_ADVANCE_DAYS = 90;
+const TIME_INTERVAL_MINUTES = 5;
+const LONG_DISTANCE_WARNING_KM = 300;
+
+function getTorontoDateTime(offsetHours = 0) {
+  const date = new Date(Date.now() + offsetHours * 60 * 60 * 1000);
+
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+
+  const get = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    time: `${get("hour")}:${get("minute")}`,
+  };
+}
+
+function getRoundedMinimumTime() {
+  const minimum = getTorontoDateTime(MINIMUM_NOTICE_HOURS);
+  const [hours, minutes] = minimum.time.split(":").map(Number);
+
+  const roundedMinutes =
+    Math.ceil(minutes / TIME_INTERVAL_MINUTES) *
+    TIME_INTERVAL_MINUTES;
+
+  if (roundedMinutes >= 60) {
+    const nextDate = new Date(`${minimum.date}T12:00:00Z`);
+    nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+
+    return {
+      date: nextDate.toISOString().slice(0, 10),
+      time: `${String((hours + 1) % 24).padStart(2, "0")}:00`,
+    };
+  }
+
+  return {
+    date: minimum.date,
+    time: `${String(hours).padStart(2, "0")}:${String(
+      roundedMinutes
+    ).padStart(2, "0")}`,
+  };
+}
+
+function addDaysToDate(dateString: string, days: number) {
+  const date = new Date(`${dateString}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().split("T")[0];
+}
+
+function calculateDistanceKm(
+  first: SelectedPlace,
+  second: SelectedPlace
+) {
+  const earthRadius = 6371;
+
+  const toRadians = (value: number) => (value * Math.PI) / 180;
+
+  const latitudeDifference = toRadians(
+    second.latitude - first.latitude
+  );
+
+  const longitudeDifference = toRadians(
+    second.longitude - first.longitude
+  );
+
+  const a =
+    Math.sin(latitudeDifference / 2) ** 2 +
+    Math.cos(toRadians(first.latitude)) *
+      Math.cos(toRadians(second.latitude)) *
+      Math.sin(longitudeDifference / 2) ** 2;
+
+  return (
+    earthRadius *
+    2 *
+    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  );
+}
+
+function formatTime(value: string) {
+  const [hours, minutes] = value.split(":").map(Number);
+  const period = hours >= 12 ? "PM" : "AM";
+  const displayHour = hours % 12 || 12;
+
+  return `${displayHour}:${String(minutes).padStart(
+    2,
+    "0"
+  )} ${period}`;
+}
+
+type DropdownProps = {
+  label: string;
+  value: string;
+  placeholder: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+};
+
+function CustomDropdown({
+  label,
+  value,
+  placeholder,
+  options,
+  onChange,
+}: DropdownProps) {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        wrapperRef.current &&
+        !wrapperRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, []);
+
+  const selected = options.find((option) => option.value === value);
+
+  return (
+    <div ref={wrapperRef} className="relative min-w-0">
+      <label className="mb-2 block text-[11px] font-semibold text-white">
+        {label}
+      </label>
+
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="flex h-10 w-full items-center justify-between rounded-lg border border-white/10 bg-white px-3 text-left text-xs text-black outline-none transition hover:border-[#d9a45f] focus:border-[#d9a45f]"
+      >
+        <span className={selected ? "text-black" : "text-gray-500"}>
+          {selected?.label ?? placeholder}
+        </span>
+
+        <span className="ml-2 text-gray-600">▾</span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-[70] mt-1 max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-xl"
+        >
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={value === option.value}
+              onClick={() => {
+                onChange(option.value);
+                setOpen(false);
+              }}
+              className={`block w-full px-3 py-2.5 text-left text-xs transition hover:bg-[#f7f2ed] ${
+                value === option.value
+                  ? "bg-[#f7f2ed] font-semibold text-[#a36e32]"
+                  : "text-gray-800"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function BookingForm() {
   const [pickupDate, setPickupDate] = useState("");
   const [pickupTime, setPickupTime] = useState("");
@@ -23,13 +218,23 @@ export default function BookingForm() {
   const [pickup, setPickup] = useState<SelectedPlace | null>(null);
   const [dropoff, setDropoff] = useState<SelectedPlace | null>(null);
 
-  const [pickupSuggestions, setPickupSuggestions] = useState<PlaceSuggestion[]>([]);
-  const [dropoffSuggestions, setDropoffSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [passengers, setPassengers] = useState("");
+  const [luggage, setLuggage] = useState("");
+
+  const [pickupSuggestions, setPickupSuggestions] = useState<
+    PlaceSuggestion[]
+  >([]);
+
+  const [dropoffSuggestions, setDropoffSuggestions] = useState<
+    PlaceSuggestion[]
+  >([]);
 
   const [mapsReady, setMapsReady] = useState(false);
   const [mapsError, setMapsError] = useState("");
+  const [activeField, setActiveField] = useState<Field | null>(null);
+  const [distanceWarning, setDistanceWarning] = useState("");
 
-  const [activeField, setActiveField] = useState<"pickup" | "dropoff" | null>(null);
+  const [timeMenuOpen, setTimeMenuOpen] = useState(false);
 
   const placesLibrary = useRef<any>(null);
   const pickupToken = useRef<any>(null);
@@ -38,9 +243,48 @@ export default function BookingForm() {
   const pickupRequestId = useRef(0);
   const dropoffRequestId = useRef(0);
 
-  const today = new Date().toISOString().split("T")[0];
+  const dateInputRef = useRef<HTMLInputElement>(null);
+  const timeWrapperRef = useRef<HTMLDivElement>(null);
 
-  // GOOGLE PLACES INITIALIZATION
+  const today = getTorontoDateTime().date;
+  const minimumDateTime = getRoundedMinimumTime();
+  const maximumDate = addDaysToDate(today, MAX_ADVANCE_DAYS);
+
+  const passengerOptions = Array.from(
+    { length: 14 },
+    (_, index) => ({
+      value: String(index + 1),
+      label: `${index + 1} ${
+        index === 0 ? "Passenger" : "Passengers"
+      }`,
+    })
+  );
+
+  const luggageOptions = Array.from(
+    { length: 11 },
+    (_, index) => ({
+      value: String(index),
+      label: `${index} ${index === 1 ? "Bag" : "Bags"}`,
+    })
+  );
+
+  const timeOptions = Array.from(
+    { length: 24 * 60 / TIME_INTERVAL_MINUTES },
+    (_, index) => {
+      const totalMinutes = index * TIME_INTERVAL_MINUTES;
+      const hours = Math.floor(totalMinutes / 60);
+      const minutes = totalMinutes % 60;
+
+      return `${String(hours).padStart(2, "0")}:${String(
+        minutes
+      ).padStart(2, "0")}`;
+    }
+  ).filter((time) => {
+    if (pickupDate > minimumDateTime.date) return true;
+    if (pickupDate < minimumDateTime.date) return false;
+
+    return time >= minimumDateTime.time;
+  });
 
   useEffect(() => {
     const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
@@ -59,19 +303,28 @@ export default function BookingForm() {
           v: "weekly",
         });
 
-        const places = await importLibrary("places") as any;
+        const places = (await importLibrary("places")) as any;
 
         if (cancelled) return;
 
         placesLibrary.current = places;
 
-        pickupToken.current = new places.AutocompleteSessionToken();
-        dropoffToken.current = new places.AutocompleteSessionToken();
+        pickupToken.current =
+          new places.AutocompleteSessionToken();
+
+        dropoffToken.current =
+          new places.AutocompleteSessionToken();
 
         setMapsReady(true);
+        setMapsError("");
       } catch (error) {
         console.error("Google Places initialization error:", error);
-        setMapsError("Google address suggestions could not be loaded.");
+
+        if (!cancelled) {
+          setMapsError(
+            "Google address suggestions could not be loaded. Please refresh the page."
+          );
+        }
       }
     }
 
@@ -82,10 +335,13 @@ export default function BookingForm() {
     };
   }, []);
 
-  // PICKUP SUGGESTIONS
-
   useEffect(() => {
-    if (!mapsReady || !placesLibrary.current || pickupText.trim().length < 3) {
+    if (
+      !mapsReady ||
+      !placesLibrary.current ||
+      pickupText.trim().length < 3 ||
+      pickup?.address === pickupText
+    ) {
       setPickupSuggestions([]);
       return;
     }
@@ -95,12 +351,14 @@ export default function BookingForm() {
     const timer = setTimeout(async () => {
       try {
         const { suggestions } =
-          await placesLibrary.current.AutocompleteSuggestion.fetchAutocompleteSuggestions({
-            input: pickupText,
-            sessionToken: pickupToken.current,
-            region: "ca",
-            language: "en",
-          });
+          await placesLibrary.current.AutocompleteSuggestion.fetchAutocompleteSuggestions(
+            {
+              input: pickupText,
+              sessionToken: pickupToken.current,
+              includedRegionCodes: ["ca"],
+              language: "en",
+            }
+          );
 
         if (requestId !== pickupRequestId.current) return;
 
@@ -109,17 +367,23 @@ export default function BookingForm() {
         );
       } catch (error) {
         console.error("Pickup suggestions error:", error);
-        setPickupSuggestions([]);
+
+        if (requestId === pickupRequestId.current) {
+          setPickupSuggestions([]);
+        }
       }
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [pickupText, mapsReady]);
-
-  // DROPOFF SUGGESTIONS
+  }, [pickupText, mapsReady, pickup]);
 
   useEffect(() => {
-    if (!mapsReady || !placesLibrary.current || dropoffText.trim().length < 3) {
+    if (
+      !mapsReady ||
+      !placesLibrary.current ||
+      dropoffText.trim().length < 3 ||
+      dropoff?.address === dropoffText
+    ) {
       setDropoffSuggestions([]);
       return;
     }
@@ -129,12 +393,14 @@ export default function BookingForm() {
     const timer = setTimeout(async () => {
       try {
         const { suggestions } =
-          await placesLibrary.current.AutocompleteSuggestion.fetchAutocompleteSuggestions({
-            input: dropoffText,
-            sessionToken: dropoffToken.current,
-            region: "ca",
-            language: "en",
-          });
+          await placesLibrary.current.AutocompleteSuggestion.fetchAutocompleteSuggestions(
+            {
+              input: dropoffText,
+              sessionToken: dropoffToken.current,
+              includedRegionCodes: ["ca"],
+              language: "en",
+            }
+          );
 
         if (requestId !== dropoffRequestId.current) return;
 
@@ -143,30 +409,43 @@ export default function BookingForm() {
         );
       } catch (error) {
         console.error("Dropoff suggestions error:", error);
-        setDropoffSuggestions([]);
+
+        if (requestId === dropoffRequestId.current) {
+          setDropoffSuggestions([]);
+        }
       }
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [dropoffText, mapsReady]);
+  }, [dropoffText, mapsReady, dropoff]);
 
-  // SELECT PLACE
-
-  async function selectPlace(
-    prediction: any,
-    field: "pickup" | "dropoff"
-  ) {
+  async function selectPlace(prediction: any, field: Field) {
     try {
       const place = prediction.toPlace();
 
       await place.fetchFields({
-        fields: ["formattedAddress", "location"],
+        fields: [
+          "formattedAddress",
+          "location",
+          "addressComponents",
+        ],
       });
 
       if (!place.formattedAddress || !place.location) {
         throw new Error("Place details are missing.");
       }
 
+      const country = place.addressComponents?.find(
+        (component: any) =>
+          component.types?.includes("country")
+      );
+
+      if (country?.shortText !== "CA") {
+        setMapsError("Please select an address located in Canada.");
+        return;
+      }
+
+      // Görünen adres ve koordinatlar aynı Google Place nesnesinden gelir.
       const selected: SelectedPlace = {
         address: place.formattedAddress,
         latitude: place.location.lat(),
@@ -177,6 +456,7 @@ export default function BookingForm() {
         setPickup(selected);
         setPickupText(selected.address);
         setPickupSuggestions([]);
+        pickupRequestId.current++;
 
         pickupToken.current =
           new placesLibrary.current.AutocompleteSessionToken();
@@ -184,6 +464,7 @@ export default function BookingForm() {
         setDropoff(selected);
         setDropoffText(selected.address);
         setDropoffSuggestions([]);
+        dropoffRequestId.current++;
 
         dropoffToken.current =
           new placesLibrary.current.AutocompleteSessionToken();
@@ -191,33 +472,90 @@ export default function BookingForm() {
 
       setActiveField(null);
       setMapsError("");
+      setDistanceWarning("");
     } catch (error) {
       console.error("Place selection error:", error);
-      setMapsError("The selected address could not be loaded.");
+
+      setMapsError(
+        "The selected address could not be loaded. Please try again."
+      );
     }
   }
 
-  // FORM SUBMISSION
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        timeWrapperRef.current &&
+        !timeWrapperRef.current.contains(event.target as Node)
+      ) {
+        setTimeMenuOpen(false);
+      }
+    }
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+    document.addEventListener("mousedown", handleOutsideClick);
 
-    const form = e.currentTarget;
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+    };
+  }, []);
 
-    if (!form.reportValidity()) return;
+  function validateDateTime() {
+    if (!pickupDate || !pickupTime) {
+      setMapsError("Please select your pickup date and time.");
+      return false;
+    }
 
-    if (!pickup || !dropoff) {
-      setMapsError("Please select both addresses from Google's suggestions.");
-      return;
+    if (pickupDate < today) {
+      setMapsError("Pickup date cannot be in the past.");
+      return false;
+    }
+
+    if (pickupDate > maximumDate) {
+      setMapsError(
+        `Bookings can only be made up to ${MAX_ADVANCE_DAYS} days in advance.`
+      );
+      return false;
+    }
+
+    if (pickupDate < minimumDateTime.date) {
+      setMapsError(
+        `Please select a pickup time at least ${MINIMUM_NOTICE_HOURS} hours in advance.`
+      );
+      return false;
     }
 
     if (
-      pickup.latitude === dropoff.latitude &&
-      pickup.longitude === dropoff.longitude
+      pickupDate === minimumDateTime.date &&
+      pickupTime < minimumDateTime.time
     ) {
-      setMapsError("Pickup and destination cannot be the same.");
-      return;
+      setMapsError(
+        `Please select a pickup time at least ${MINIMUM_NOTICE_HOURS} hours in advance.`
+      );
+      return false;
     }
+
+    const [hours, minutes] = pickupTime.split(":").map(Number);
+
+    if (
+      Number.isNaN(hours) ||
+      Number.isNaN(minutes) ||
+      minutes % TIME_INTERVAL_MINUTES !== 0
+    ) {
+      setMapsError("Please select a pickup time in 5-minute intervals.");
+      return false;
+    }
+
+    return true;
+  }
+
+  function continueToFleet() {
+    if (!pickup || !dropoff) return;
+
+    const form = document.querySelector(
+      "#quick-booking-form"
+    ) as HTMLFormElement | null;
+
+    if (!form) return;
 
     const data = new FormData(form);
     const params = new URLSearchParams();
@@ -231,11 +569,58 @@ export default function BookingForm() {
 
     params.set("pickupLat", pickup.latitude.toString());
     params.set("pickupLng", pickup.longitude.toString());
-
     params.set("dropoffLat", dropoff.latitude.toString());
     params.set("dropoffLng", dropoff.longitude.toString());
 
+    params.set("distanceKm", calculateDistanceKm(pickup, dropoff).toFixed(2));
+
     window.location.href = `/fleet?${params.toString()}`;
+  }
+
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    setMapsError("");
+    setDistanceWarning("");
+
+    const form = e.currentTarget;
+
+    if (!form.reportValidity()) return;
+
+    if (!pickup || !dropoff) {
+      setMapsError(
+        "Please select both pickup and destination addresses from Google's suggestions."
+      );
+      return;
+    }
+
+    if (!passengers || !luggage) {
+      setMapsError("Please select passengers and luggage.");
+      return;
+    }
+
+    if (
+      pickup.latitude === dropoff.latitude &&
+      pickup.longitude === dropoff.longitude
+    ) {
+      setMapsError("Pickup and destination cannot be the same.");
+      return;
+    }
+
+    if (!validateDateTime()) return;
+
+    const distance = calculateDistanceKm(pickup, dropoff);
+
+    if (distance > LONG_DISTANCE_WARNING_KM) {
+      setDistanceWarning(
+        `This journey is approximately ${Math.round(
+          distance
+        )} km in a straight line. Please confirm that this long-distance journey is within our service area.`
+      );
+      return;
+    }
+
+    continueToFleet();
   }
 
   return (
@@ -244,9 +629,7 @@ export default function BookingForm() {
       className="scroll-mt-24 bg-[#f7f2ed] px-5 pt-12 pb-16 sm:px-8 md:pt-14 md:pb-20"
     >
       <div className="mx-auto max-w-6xl">
-
         <div className="mb-8">
-
           <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[#c59655]">
             Quick Booking
           </p>
@@ -256,25 +639,17 @@ export default function BookingForm() {
           </h2>
 
           <p className="mt-2 text-sm text-[#77716b]">
-            Enter your trip details and we will show you the vehicles that fit
-            your journey.
+            Enter your trip details and we will show you the vehicles that fit your journey.
           </p>
-
         </div>
 
         <form
+          id="quick-booking-form"
           onSubmit={handleSubmit}
           className="rounded-[20px] border border-white/5 bg-[#111111] p-5 shadow-[0_15px_35px_rgba(0,0,0,0.12)] sm:p-7"
         >
-
-          {/* LOCATIONS */}
-
           <div className="mb-5 grid gap-4 md:grid-cols-2">
-
-            {/* PICKUP */}
-
             <div className="relative">
-
               <label
                 htmlFor="pickup"
                 className="mb-2 block text-[11px] font-semibold text-white"
@@ -294,41 +669,40 @@ export default function BookingForm() {
                 onChange={(e) => {
                   setPickupText(e.target.value);
                   setPickup(null);
+                  setPickupSuggestions([]);
+                  setDistanceWarning("");
+                  setMapsError("");
                 }}
                 className="h-11 w-full rounded-lg border border-white/10 bg-[#202020] px-3 text-xs text-white outline-none transition placeholder:text-[#999] focus:border-[#d9a45f]"
               />
 
-              {activeField === "pickup" && pickupSuggestions.length > 0 && (
-                <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-white/10 bg-white shadow-xl">
+              {activeField === "pickup" &&
+                pickupSuggestions.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-y-auto rounded-lg border border-white/10 bg-white shadow-xl">
+                    {pickupSuggestions.map((item, index) => {
+                      const prediction = item.placePrediction;
 
-                  {pickupSuggestions.map((item, index) => {
-                    const prediction = item.placePrediction;
+                      return (
+                        <button
+                          key={index}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => selectPlace(prediction, "pickup")}
+                          className="block w-full border-b border-gray-200 px-4 py-3 text-left text-xs text-gray-800 transition hover:bg-gray-100"
+                        >
+                          {prediction.text.toString()}
+                        </button>
+                      );
+                    })}
 
-                    return (
-                      <button
-                        key={index}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => selectPlace(prediction, "pickup")}
-                        className="block w-full border-b border-gray-200 px-4 py-3 text-left text-xs text-gray-800 transition hover:bg-gray-100"
-                      >
-                        {prediction.text.toString()}
-                      </button>
-                    );
-                  })}
-
-                  <div className="px-3 py-2 text-right text-[10px] text-gray-500">
-                    Google Maps
+                    <div className="px-3 py-2 text-right text-[10px] text-gray-500">
+                      Google Maps
+                    </div>
                   </div>
-                </div>
-              )}
-
+                )}
             </div>
 
-            {/* DROPOFF */}
-
             <div className="relative">
-
               <label
                 htmlFor="dropoff"
                 className="mb-2 block text-[11px] font-semibold text-white"
@@ -348,45 +722,42 @@ export default function BookingForm() {
                 onChange={(e) => {
                   setDropoffText(e.target.value);
                   setDropoff(null);
+                  setDropoffSuggestions([]);
+                  setDistanceWarning("");
+                  setMapsError("");
                 }}
                 className="h-11 w-full rounded-lg border border-white/10 bg-[#202020] px-3 text-xs text-white outline-none transition placeholder:text-[#999] focus:border-[#d9a45f]"
               />
 
-              {activeField === "dropoff" && dropoffSuggestions.length > 0 && (
-                <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-white/10 bg-white shadow-xl">
+              {activeField === "dropoff" &&
+                dropoffSuggestions.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-y-auto rounded-lg border border-white/10 bg-white shadow-xl">
+                    {dropoffSuggestions.map((item, index) => {
+                      const prediction = item.placePrediction;
 
-                  {dropoffSuggestions.map((item, index) => {
-                    const prediction = item.placePrediction;
+                      return (
+                        <button
+                          key={index}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => selectPlace(prediction, "dropoff")}
+                          className="block w-full border-b border-gray-200 px-4 py-3 text-left text-xs text-gray-800 transition hover:bg-gray-100"
+                        >
+                          {prediction.text.toString()}
+                        </button>
+                      );
+                    })}
 
-                    return (
-                      <button
-                        key={index}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => selectPlace(prediction, "dropoff")}
-                        className="block w-full border-b border-gray-200 px-4 py-3 text-left text-xs text-gray-800 transition hover:bg-gray-100"
-                      >
-                        {prediction.text.toString()}
-                      </button>
-                    );
-                  })}
-
-                  <div className="px-3 py-2 text-right text-[10px] text-gray-500">
-                    Google Maps
+                    <div className="px-3 py-2 text-right text-[10px] text-gray-500">
+                      Google Maps
+                    </div>
                   </div>
-                </div>
-              )}
-
+                )}
             </div>
-
           </div>
 
-          {/* DATE AND PASSENGERS */}
-
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-
             <div>
-
               <label
                 htmlFor="date"
                 className="mb-2 block text-[11px] font-semibold text-white"
@@ -395,117 +766,124 @@ export default function BookingForm() {
               </label>
 
               <input
+                ref={dateInputRef}
                 id="date"
                 name="date"
                 type="date"
                 required
                 min={today}
+                max={maximumDate}
                 value={pickupDate}
+                onClick={() => dateInputRef.current?.showPicker?.()}
                 onChange={(e) => {
                   setPickupDate(e.target.value);
                   setPickupTime("");
+                  setTimeMenuOpen(false);
+                  setMapsError("");
                 }}
-                className="h-10 w-full rounded-lg border border-white/10 bg-white px-3 text-xs text-black outline-none focus:border-[#d9a45f]"
+                className="h-10 w-full cursor-pointer rounded-lg border border-white/10 bg-white px-3 text-xs text-black outline-none focus:border-[#d9a45f]"
               />
 
               <p className="mt-1 text-[9px] text-white/40">
                 Book up to 90 days in advance.
               </p>
-
             </div>
 
-            <div>
-
-              <label
-                htmlFor="time"
-                className="mb-2 block text-[11px] font-semibold text-white"
-              >
+            <div ref={timeWrapperRef} className="relative">
+              <label className="mb-2 block text-[11px] font-semibold text-white">
                 Pickup Time
               </label>
 
-              <input
-                id="time"
-                name="time"
-                type="time"
-                required
+              <button
+                type="button"
                 disabled={!pickupDate}
-                value={pickupTime}
-                onChange={(e) => setPickupTime(e.target.value)}
-                className="h-10 w-full rounded-lg border border-white/10 bg-white px-3 text-xs text-black outline-none disabled:cursor-not-allowed disabled:bg-[#d8d8d8] focus:border-[#d9a45f]"
-              />
+                aria-expanded={timeMenuOpen}
+                onClick={() => setTimeMenuOpen((current) => !current)}
+                className="flex h-10 w-full items-center justify-between rounded-lg border border-white/10 bg-white px-3 text-left text-xs text-black outline-none transition hover:border-[#d9a45f] disabled:cursor-not-allowed disabled:bg-[#d8d8d8]"
+              >
+                <span className={pickupTime ? "text-black" : "text-gray-500"}>
+                  {pickupTime ? formatTime(pickupTime) : "Select pickup time"}
+                </span>
+                <span className="text-gray-600">◷</span>
+              </button>
+
+              {timeMenuOpen && (
+                <div className="absolute left-0 right-0 top-full z-[80] mt-1 max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-xl">
+                  {timeOptions.length === 0 ? (
+                    <p className="px-3 py-3 text-xs text-gray-500">
+                      No available times for this date.
+                    </p>
+                  ) : (
+                    timeOptions.map((time) => (
+                      <button
+                        key={time}
+                        type="button"
+                        onClick={() => {
+                          setPickupTime(time);
+                          setTimeMenuOpen(false);
+                          setMapsError("");
+                        }}
+                        className={`block w-full px-3 py-2 text-left text-xs transition hover:bg-[#f7f2ed] ${
+                          pickupTime === time
+                            ? "bg-[#f7f2ed] font-semibold text-[#a36e32]"
+                            : "text-gray-800"
+                        }`}
+                      >
+                        {formatTime(time)}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
 
               <p className="mt-1 text-[9px] text-white/40">
-                Minimum 2 hours advance notice.
+                At least 2 hours' notice required. Times are available every 5 minutes.
               </p>
-
             </div>
 
-            <div>
+            <CustomDropdown
+              label="Passengers"
+              value={passengers}
+              placeholder="Select passengers"
+              options={passengerOptions}
+              onChange={setPassengers}
+            />
 
-              <label
-                htmlFor="passengers"
-                className="mb-2 block text-[11px] font-semibold text-white"
-              >
-                Passengers
-              </label>
-
-              <select
-                id="passengers"
-                name="passengers"
-                required
-                defaultValue=""
-                className="h-10 w-full rounded-lg border border-white/10 bg-white px-3 text-xs text-black outline-none focus:border-[#d9a45f]"
-              >
-                <option value="" disabled>
-                  Select passengers
-                </option>
-
-                {Array.from({ length: 14 }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n} {n === 1 ? "Passenger" : "Passengers"}
-                  </option>
-                ))}
-
-              </select>
-
-            </div>
-
-            <div>
-
-              <label
-                htmlFor="luggage"
-                className="mb-2 block text-[11px] font-semibold text-white"
-              >
-                Luggage
-              </label>
-
-              <select
-                id="luggage"
-                name="luggage"
-                required
-                defaultValue=""
-                className="h-10 w-full rounded-lg border border-white/10 bg-white px-3 text-xs text-black outline-none focus:border-[#d9a45f]"
-              >
-                <option value="" disabled>
-                  Select luggage
-                </option>
-
-                {Array.from({ length: 11 }, (_, i) => i).map((n) => (
-                  <option key={n} value={n}>
-                    {n} {n === 1 ? "Bag" : "Bags"}
-                  </option>
-                ))}
-
-              </select>
-
-            </div>
-
+            <CustomDropdown
+              label="Luggage"
+              value={luggage}
+              placeholder="Select luggage"
+              options={luggageOptions}
+              onChange={setLuggage}
+            />
           </div>
 
           {mapsError && (
-            <p className="mt-3 text-xs text-red-400">
+            <p
+              role="alert"
+              className="mt-4 rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300"
+            >
               {mapsError}
             </p>
+          )}
+
+          {distanceWarning && (
+            <div
+              role="alert"
+              className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4"
+            >
+              <p className="text-xs leading-5 text-amber-200">
+                {distanceWarning}
+              </p>
+
+              <button
+                type="button"
+                onClick={continueToFleet}
+                className="mt-3 rounded-lg bg-[#e3ae70] px-5 py-2 text-xs font-semibold text-black transition hover:bg-[#c58b48]"
+              >
+                Continue Anyway
+              </button>
+            </div>
           )}
 
           {!mapsReady && !mapsError && (
@@ -521,9 +899,7 @@ export default function BookingForm() {
           >
             Find Vehicles
           </button>
-
         </form>
-
       </div>
     </section>
   );

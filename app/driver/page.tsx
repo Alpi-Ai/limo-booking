@@ -51,7 +51,7 @@ export default async function DriverPage() {
   }
 
   if (session.user.role !== "DRIVER") {
-    redirect("/admin");
+    redirect("/");
   }
 
   const driver = await prisma.driver.findUnique({
@@ -65,7 +65,7 @@ export default async function DriverPage() {
     },
   });
 
-  if (!driver || driver.status === "INACTIVE") {
+  if (!driver || driver.status !== "ACTIVE") {
     redirect("/login");
   }
 
