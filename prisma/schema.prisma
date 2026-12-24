@@ -1,0 +1,540 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id                   String              @id @default(uuid()) @db.Uuid
+  email                String              @unique
+  passwordHash         String
+  role                 UserRole            @default(CUSTOMER)
+  isActive             Boolean             @default(true)
+  createdAt            DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @db.Timestamptz(3)
+  madeAssignments      BookingAssignment[] @relation("AssignmentCreator")
+  bookingEvents        BookingEvent[]      @relation("BookingEventActor")
+  customer             Customer?
+  driver               Driver?
+  createdVehicleBlocks VehicleBlock[]      @relation("VehicleBlockCreator")
+}
+
+model Customer {
+  id             String         @id @default(uuid()) @db.Uuid
+  type           CustomerType   @default(INDIVIDUAL)
+  firstName      String
+  lastName       String
+  email          String
+  phone          String
+  companyName    String?
+  billingAddress String?
+  userId         String?        @unique @db.Uuid
+  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
+  bookingGroups  BookingGroup[]
+  user           User?          @relation(fields: [userId], references: [id])
+
+  @@index([email])
+  @@index([phone])
+}
+
+model Driver {
+  id          String              @id @default(uuid()) @db.Uuid
+  firstName   String
+  lastName    String
+  phone       String
+  status      DriverStatus        @default(ACTIVE)
+  userId      String              @unique @db.Uuid
+  createdAt   DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime            @updatedAt @db.Timestamptz(3)
+  assignments BookingAssignment[]
+  user        User                @relation(fields: [userId], references: [id])
+  schedules   DriverSchedule[]
+  timeOffs    DriverTimeOff[]
+
+  @@index([status])
+}
+
+model VehicleCategory {
+  id                String        @id @default(uuid()) @db.Uuid
+  name              String        @unique
+  description       String?
+  passengerCapacity Int
+  luggageCapacity   Int
+  isActive          Boolean       @default(true)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
+  pricingRules      PricingRule[]
+  vehicles          Vehicle[]
+}
+
+model Vehicle {
+  id                 String              @id @default(uuid()) @db.Uuid
+  brand              String
+  model              String
+  year               Int
+  licensePlate       String              @unique
+  color              String?
+  passengerCapacity  Int?
+  luggageCapacity    Int?
+  status             VehicleStatus       @default(ACTIVE)
+  lastKnownAddress   String?
+  lastKnownLatitude  Float?
+  lastKnownLongitude Float?
+  categoryId         String              @db.Uuid
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+  assignments        BookingAssignment[]
+  category           VehicleCategory     @relation(fields: [categoryId], references: [id])
+  blocks             VehicleBlock[]
+  pricingRules       PricingRule[]
+
+  @@index([status, categoryId])
+}
+
+model BookingGroup {
+  id                         String         @id @default(uuid()) @db.Uuid
+  referenceNumber            String         @unique
+  customerId                 String?        @db.Uuid
+  customerFirstName          String
+  customerLastName           String
+  customerEmail              String
+  customerPhone              String
+  subtotalCents              Int            @default(0)
+  discountCents              Int            @default(0)
+  taxCents                   Int            @default(0)
+  totalCents                 Int            @default(0)
+  currency                   String         @default("CAD")
+  priceCalculatedAt          DateTime?      @db.Timestamptz(3)
+  quoteExpiresAt             DateTime?      @db.Timestamptz(3)
+  cancellationPolicySnapshot Json?
+  createdAt                  DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt                  DateTime       @updatedAt @db.Timestamptz(3)
+  bookings                   Booking[]
+  customer                   Customer?      @relation(fields: [customerId], references: [id])
+  notifications              Notification[]
+  payments                   Payment[]
+
+  @@index([customerId])
+  @@index([customerEmail])
+}
+
+model Booking {
+  id                       String                @id @default(uuid()) @db.Uuid
+  bookingGroupId           String                @db.Uuid
+  status                   BookingStatus         @default(PENDING_PAYMENT)
+  cancelledAt              DateTime?             @db.Timestamptz(3)
+  cancellationReason       String?
+  pickupDateTime           DateTime              @db.Timestamptz(3)
+  estimatedDurationMinutes Int?
+  estimatedDropoffAt       DateTime?             @db.Timestamptz(3)
+  distanceMeters           Int?
+  actualDropoffAt          DateTime?             @db.Timestamptz(3)
+  passengerCount           Int
+  luggageCount             Int                   @default(0)
+  flightNumber             String?
+  airline                  String?
+  airportTerminal          String?
+  flightArrivalAt          DateTime?             @db.Timestamptz(3)
+  specialRequests          String?
+  createdAt                DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime              @updatedAt @db.Timestamptz(3)
+  bookingGroup             BookingGroup          @relation(fields: [bookingGroupId], references: [id])
+  assignments              BookingAssignment[]
+  events                   BookingEvent[]
+  extraServices            BookingExtraService[]
+  priceItems               BookingPriceItem[]
+  stops                    BookingStop[]
+  notifications            Notification[]
+
+  @@index([bookingGroupId])
+  @@index([status, pickupDateTime])
+}
+
+model BookingStop {
+  id        String   @id @default(uuid()) @db.Uuid
+  bookingId String   @db.Uuid
+  type      StopType
+  sequence  Int
+  placeName String?
+  address   String
+  latitude  Decimal? @db.Decimal(8, 6)
+  longitude Decimal? @db.Decimal(9, 6)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, sequence])
+  @@index([bookingId, type])
+}
+
+model BookingAssignment {
+  id               String    @id @default(uuid()) @db.Uuid
+  bookingId        String    @db.Uuid
+  driverId         String    @db.Uuid
+  vehicleId        String    @db.Uuid
+  assignedByUserId String?   @db.Uuid
+  reservedFrom     DateTime  @db.Timestamptz(3)
+  reservedUntil    DateTime  @db.Timestamptz(3)
+  assignedAt       DateTime  @default(now()) @db.Timestamptz(3)
+  unassignedAt     DateTime? @db.Timestamptz(3)
+  assignedBy       User?     @relation("AssignmentCreator", fields: [assignedByUserId], references: [id])
+  booking          Booking   @relation(fields: [bookingId], references: [id])
+  driver           Driver    @relation(fields: [driverId], references: [id])
+  vehicle          Vehicle   @relation(fields: [vehicleId], references: [id])
+
+  @@index([bookingId])
+  @@index([driverId, unassignedAt])
+  @@index([vehicleId, unassignedAt])
+}
+
+model BookingEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  bookingId   String   @db.Uuid
+  eventType   String
+  description String?
+  actorUserId String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  actor       User?    @relation("BookingEventActor", fields: [actorUserId], references: [id])
+  booking     Booking  @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId, createdAt])
+}
+
+model ExtraService {
+  id              String                  @id @default(uuid()) @db.Uuid
+  name            String                  @unique
+  description     String?
+  pricingType     ExtraServicePricingType @default(FIXED)
+  priceCents      Int
+  currency        String                  @default("CAD")
+  maxQuantity     Int                     @default(1)
+  isActive        Boolean                 @default(true)
+  createdAt       DateTime                @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime                @updatedAt @db.Timestamptz(3)
+  bookingServices BookingExtraService[]
+
+  @@index([isActive])
+}
+
+model BookingExtraService {
+  id                  String       @id @default(uuid()) @db.Uuid
+  bookingId           String       @db.Uuid
+  extraServiceId      String       @db.Uuid
+  quantity            Int          @default(1)
+  serviceNameSnapshot String
+  unitPriceCents      Int
+  totalPriceCents     Int
+  currency            String       @default("CAD")
+  createdAt           DateTime     @default(now()) @db.Timestamptz(3)
+  booking             Booking      @relation(fields: [bookingId], references: [id])
+  extraService        ExtraService @relation(fields: [extraServiceId], references: [id])
+
+  @@unique([bookingId, extraServiceId])
+  @@index([bookingId])
+}
+
+model PricingRule {
+  id                String           @id @default(uuid()) @db.Uuid
+  name              String
+  type              PricingRuleType
+  vehicleCategoryId String?          @db.Uuid
+  vehicleId         String?          @db.Uuid
+  amountCents       Int
+  currency          String           @default("CAD")
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @db.Timestamptz(3)
+  vehicleCategory   VehicleCategory? @relation(fields: [vehicleCategoryId], references: [id], onDelete: Restrict)
+  vehicle           Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: Restrict)
+
+  @@index([type, isActive])
+  @@index([vehicleCategoryId])
+  @@index([vehicleId, type, isActive])
+}
+
+model BookingPriceItem {
+  id              String        @id @default(uuid()) @db.Uuid
+  bookingId       String        @db.Uuid
+  type            PriceItemType
+  description     String
+  quantity        Int           @default(1)
+  unitPriceCents  Int
+  totalPriceCents Int
+  currency        String        @default("CAD")
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  booking         Booking       @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId])
+}
+
+model Payment {
+  id                      String        @id @default(uuid()) @db.Uuid
+  bookingGroupId          String        @db.Uuid
+  method                  PaymentMethod
+  status                  PaymentStatus @default(PENDING)
+  amountCents             Int
+  currency                String        @default("CAD")
+  stripePaymentIntentId   String?       @unique
+  stripeCheckoutSessionId String?       @unique
+  paidAt                  DateTime?     @db.Timestamptz(3)
+  createdAt               DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime      @updatedAt @db.Timestamptz(3)
+  bookingGroup            BookingGroup  @relation(fields: [bookingGroupId], references: [id])
+  refunds                 Refund[]
+
+  @@index([bookingGroupId])
+  @@index([status])
+}
+
+model Refund {
+  id             String       @id @default(uuid()) @db.Uuid
+  paymentId      String       @db.Uuid
+  amountCents    Int
+  currency       String       @default("CAD")
+  status         RefundStatus @default(PENDING)
+  stripeRefundId String?      @unique
+  reason         String?
+  processedAt    DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  payment        Payment      @relation(fields: [paymentId], references: [id])
+
+  @@index([paymentId])
+}
+
+model DriverSchedule {
+  id            String    @id @default(uuid()) @db.Uuid
+  driverId      String    @db.Uuid
+  dayOfWeek     Int
+  startMinute   Int
+  endMinute     Int
+  effectiveFrom DateTime? @db.Date
+  effectiveTo   DateTime? @db.Date
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+  driver        Driver    @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId, dayOfWeek, isActive])
+  @@index([effectiveFrom, effectiveTo])
+}
+
+model DriverTimeOff {
+  id        String   @id @default(uuid()) @db.Uuid
+  driverId  String   @db.Uuid
+  startAt   DateTime @db.Timestamptz(3)
+  endAt     DateTime @db.Timestamptz(3)
+  reason    String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  driver    Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId, startAt, endAt])
+  @@index([isActive])
+}
+
+model VehicleBlock {
+  id              String           @id @default(uuid()) @db.Uuid
+  vehicleId       String           @db.Uuid
+  type            VehicleBlockType @default(OTHER)
+  reason          String?
+  startAt         DateTime         @db.Timestamptz(3)
+  endAt           DateTime         @db.Timestamptz(3)
+  isActive        Boolean          @default(true)
+  createdByUserId String?          @db.Uuid
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
+  createdBy       User?            @relation("VehicleBlockCreator", fields: [createdByUserId], references: [id])
+  vehicle         Vehicle          @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([vehicleId, startAt, endAt])
+  @@index([type, isActive])
+}
+
+model CompanySettings {
+  id                        String   @id @default(uuid()) @db.Uuid
+  singletonKey              String   @unique @default("default")
+  companyName               String   @default("Toronto Rio Limo")
+  currency                  String   @default("CAD")
+  timeZone                  String   @default("America/Toronto")
+  maximumAdvanceBookingDays Int      @default(90)
+  minimumLeadTimeMinutes    Int      @default(30)
+  dynamicLeadTimeEnabled    Boolean  @default(true)
+  preparationBufferMinutes  Int      @default(20)
+  freeDeadheadDistanceKm    Decimal  @default(15) @db.Decimal(8, 2)
+  deadheadRateCentsPerKm    Int      @default(0)
+  longDistanceWarningKm     Decimal  @default(250) @db.Decimal(8, 2)
+  freeWaitingMinutes        Int      @default(15)
+  waitingRateCentsPerMinute Int      @default(0)
+  taxRateBasisPoints        Int      @default(1300)
+  createdAt                 DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt                 DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model CancellationPolicy {
+  id                String   @id @default(uuid()) @db.Uuid
+  name              String
+  hoursBeforePickup Int
+  refundPercentage  Int
+  fixedFeeCents     Int      @default(0)
+  currency          String   @default("CAD")
+  isActive          Boolean  @default(true)
+  priority          Int      @default(0)
+  description       String?
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([isActive, priority])
+}
+
+model StripeWebhookEvent {
+  id            String              @id @default(uuid()) @db.Uuid
+  stripeEventId String              @unique
+  eventType     String
+  status        StripeWebhookStatus @default(RECEIVED)
+  payload       Json?
+  processedAt   DateTime?           @db.Timestamptz(3)
+  errorMessage  String?
+  createdAt     DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime            @updatedAt @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+}
+
+model Notification {
+  id                String              @id @default(uuid()) @db.Uuid
+  channel           NotificationChannel
+  status            NotificationStatus  @default(QUEUED)
+  recipient         String
+  subject           String?
+  message           String
+  bookingGroupId    String?             @db.Uuid
+  bookingId         String?             @db.Uuid
+  providerMessageId String?
+  errorMessage      String?
+  scheduledAt       DateTime?           @db.Timestamptz(3)
+  sentAt            DateTime?           @db.Timestamptz(3)
+  createdAt         DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime            @updatedAt @db.Timestamptz(3)
+  bookingGroup      BookingGroup?       @relation(fields: [bookingGroupId], references: [id])
+  booking           Booking?            @relation(fields: [bookingId], references: [id])
+
+  @@index([status, scheduledAt])
+  @@index([bookingGroupId])
+  @@index([bookingId])
+}
+
+enum UserRole {
+  ADMIN
+  DRIVER
+  CUSTOMER
+}
+
+enum CustomerType {
+  INDIVIDUAL
+  CORPORATE
+}
+
+enum DriverStatus {
+  ACTIVE
+  INACTIVE
+  ON_LEAVE
+}
+
+enum VehicleStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  DRIVER_ASSIGNED
+  DRIVER_EN_ROUTE
+  DRIVER_ARRIVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  NO_SHOW
+}
+
+enum StopType {
+  PICKUP
+  STOP
+  DROPOFF
+}
+
+enum ExtraServicePricingType {
+  FIXED
+  PER_UNIT
+}
+
+enum PricingRuleType {
+  BASE_FARE
+  PER_KILOMETER
+  MINIMUM_FARE
+  DEADHEAD_PER_KILOMETER
+  WAITING_PER_MINUTE
+}
+
+enum PriceItemType {
+  BASE_FARE
+  DISTANCE
+  DEADHEAD
+  EXTRA_SERVICE
+  ADDITIONAL_STOP
+  WAITING
+  DISCOUNT
+  TAX
+}
+
+enum PaymentMethod {
+  STRIPE
+  CASH
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  UNPAID
+  PARTIALLY_REFUNDED
+  REFUNDED
+  CANCELLED
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum VehicleBlockType {
+  MAINTENANCE
+  REPAIR
+  CLEANING
+  OTHER
+}
+
+enum StripeWebhookStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+  CANCELLED
+}
