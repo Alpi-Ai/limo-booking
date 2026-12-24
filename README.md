@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Toronto Rio Limo
 
-## Getting Started
+Toronto Rio Limo, Kanada'nın Toronto bölgesinde limuzin ve özel araç rezervasyonu yapılmasını sağlayan web tabanlı bir rezervasyon ve filo yönetim sistemidir.
 
-First, run the development server:
+Uygulama; müşteri rezervasyonları, araç yönetimi, sürücü atamaları, fiyatlandırma ve online ödeme işlemlerini tek bir sistem üzerinden yönetir.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## Kullanılan Teknolojiler
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- Next.js 16
+- React
+- TypeScript
+- Tailwind CSS
+- Node.js
+- PostgreSQL
+- Prisma ORM
+- Stripe
+- Google Places API
+- Google Routes API
+- NextAuth
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Proje Özellikleri
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Müşteri Paneli
+- Müşteri hesabı oluşturma ve giriş yapma
+- Araç ve rezervasyon işlemleri
+- Geçmiş ve yaklaşan rezervasyonları görüntüleme
+- Profil bilgilerini güncelleme
 
-## Learn More
+### Rezervasyon Sistemi
+- Alış ve varış noktası seçimi
+- Google Maps üzerinden adres arama
+- Mesafeye göre fiyat hesaplama
+- Araç seçimi
+- Ek hizmet seçimi
+- Online ödeme
 
-To learn more about Next.js, take a look at the following resources:
+### Admin Paneli
+- Rezervasyonları yönetme
+- Araç ekleme ve düzenleme
+- Sürücü yönetimi
+- Müşteri yönetimi
+- Fiyatlandırma ve ek hizmet yönetimi
+- Ödeme ve operasyon takibi
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Sürücü Paneli
+- Atanan yolculukları görüntüleme
+- Yolculuk durumunu güncelleme
+- Sürücü profilini görüntüleme
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Proje Klasör Yapısı
 
-## Deploy on Vercel
+```text
+app/
+  admin/
+  api/
+  booking/
+  customer/
+  driver/
+  fleet/
+  login/
+  register/
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+components/
+lib/
+prisma/
+public/
+scripts/
+types/
