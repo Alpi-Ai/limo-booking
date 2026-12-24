@@ -1,18 +1,20 @@
-
 "use client";
 
 import { useState, type FormEvent } from "react";
 import { signIn, getSession } from "next-auth/react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
 export default function LoginPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const registered = searchParams.get("registered") === "1";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -21,7 +23,7 @@ export default function LoginPage() {
 
     try {
       const result = await signIn("credentials", {
-        email,
+        email: email.trim().toLowerCase(),
         password,
         redirect: false,
       });
@@ -31,21 +33,21 @@ export default function LoginPage() {
         return;
       }
 
-    const session = await getSession();
-    const role = session?.user?.role;
+      const session = await getSession();
+      const role = session?.user?.role;
 
-    if (role === "ADMIN") {
-      router.replace("/admin");
-    } else if (role === "DRIVER") {
-      router.replace("/driver");
-    } else if (role === "CUSTOMER") {
-      router.replace("/");
-    } else {
-      setError("Your account does not have an authorized role.");
-      return;
-    }
+      if (role === "ADMIN") {
+        router.replace("/admin");
+      } else if (role === "DRIVER") {
+        router.replace("/driver");
+      } else if (role === "CUSTOMER") {
+        router.replace("/customer");
+      } else {
+        setError("Your account does not have an authorized role.");
+        return;
+      }
 
-    router.refresh();
+      router.refresh();
     } catch {
       setError("An error occurred while signing in. Please try again.");
     } finally {
@@ -83,6 +85,12 @@ export default function LoginPage() {
               Sign in to access your Toronto Rio account.
             </p>
           </div>
+
+          {registered && (
+            <p className="mb-5 rounded-lg border border-green-800 bg-green-950/50 px-4 py-3 text-sm text-green-300">
+              Your account has been created successfully. You can now sign in.
+            </p>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
@@ -144,6 +152,16 @@ export default function LoginPage() {
               {loading ? "Signing in..." : "Sign In"}
             </button>
           </form>
+
+          <div className="mt-6 text-center text-sm text-[#b5b5b5]">
+            Don't have an account?{" "}
+            <Link
+              href="/register"
+              className="font-semibold text-[#e3ae70] transition hover:text-white"
+            >
+              Create Account
+            </Link>
+          </div>
 
           <div className="mt-7 border-t border-white/10 pt-5 text-center">
             <Link

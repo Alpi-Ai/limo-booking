@@ -1,11 +1,66 @@
-
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+
+export const runtime = "nodejs";
 
 type ExtraSelection = {
   id: string;
   quantity: number;
 };
+
+type QuoteRequestBody = {
+  vehicleId?: unknown;
+  pickup?: unknown;
+  dropoff?: unknown;
+
+  pickupPlaceId?: unknown;
+  dropoffPlaceId?: unknown;
+
+  pickupLat?: unknown;
+  pickupLng?: unknown;
+  dropoffLat?: unknown;
+  dropoffLng?: unknown;
+
+  extras?: unknown;
+};
+
+type Coordinates = {
+  latitude: number;
+  longitude: number;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidCoordinates(value: Coordinates): boolean {
+  return (
+    Number.isFinite(value.latitude) &&
+    Number.isFinite(value.longitude) &&
+    value.latitude >= -90 &&
+    value.latitude <= 90 &&
+    value.longitude >= -180 &&
+    value.longitude <= 180
+  );
+}
+
+function parseCoordinate(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  return null;
+}
+
+function jsonError(message: string, status = 400) {
+  return NextResponse.json({ error: message }, { status });
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -16,54 +71,53 @@ export async function POST(request: NextRequest) {
     if (!googleApiKey) {
       console.error("GOOGLE_ROUTES_API_KEY is missing.");
 
-      return NextResponse.json(
-        { error: "Route service is not configured." },
-        { status: 500 }
-      );
+      return jsonError("Route service is not configured.", 500);
     }
 
     // 2. REQUEST BODY
 
-    let body: any;
+    let body: QuoteRequestBody;
 
     try {
-      body = await request.json();
+      const parsedBody: unknown = await request.json();
+
+      if (!isRecord(parsedBody)) {
+        return jsonError("Invalid request body.", 400);
+      }
+
+      body = parsedBody as QuoteRequestBody;
     } catch {
-      return NextResponse.json(
-        { error: "Invalid request body." },
-        { status: 400 }
-      );
+      return jsonError("Invalid request body.", 400);
     }
 
     const vehicleId =
-      typeof body.vehicleId === "string"
-        ? body.vehicleId.trim()
-        : "";
+      typeof body.vehicleId === "string" ? body.vehicleId.trim() : "";
 
     const pickup =
-      typeof body.pickup === "string"
-        ? body.pickup.trim()
-        : "";
+      typeof body.pickup === "string" ? body.pickup.trim() : "";
 
     const dropoff =
-      typeof body.dropoff === "string"
-        ? body.dropoff.trim()
+      typeof body.dropoff === "string" ? body.dropoff.trim() : "";
+
+    const pickupPlaceId =
+      typeof body.pickupPlaceId === "string"
+        ? body.pickupPlaceId.trim()
         : "";
 
-    const rawExtras = body.extras ?? [];
+    const dropoffPlaceId =
+      typeof body.dropoffPlaceId === "string"
+        ? body.dropoffPlaceId.trim()
+        : "";
 
     if (
       !vehicleId ||
       !pickup ||
       !dropoff ||
-      pickup.length > 300 ||
-      dropoff.length > 300 ||
+      pickup.length > 500 ||
+      dropoff.length > 500 ||
       pickup.toLowerCase() === dropoff.toLowerCase()
     ) {
-      return NextResponse.json(
-        { error: "Invalid booking information." },
-        { status: 400 }
-      );
+      return jsonError("Invalid booking information.", 400);
     }
 
     if (
@@ -71,31 +125,106 @@ export async function POST(request: NextRequest) {
         vehicleId
       )
     ) {
-      return NextResponse.json(
-        { error: "Invalid vehicle." },
-        { status: 400 }
-      );
+      return jsonError("Invalid vehicle.", 400);
     }
 
-    // 3. VALIDATE EXTRAS
+    // 3. VALIDATE PLACE IDS AND COORDINATES
+
+    if (
+      (body.pickupPlaceId !== undefined &&
+        typeof body.pickupPlaceId !== "string") ||
+      (body.dropoffPlaceId !== undefined &&
+        typeof body.dropoffPlaceId !== "string")
+    ) {
+      return jsonError("Invalid Google Places information.", 400);
+    }
+
+    if (
+      pickupPlaceId.length > 300 ||
+      dropoffPlaceId.length > 300
+    ) {
+      return jsonError("Invalid Google Places information.", 400);
+    }
+
+    const coordinateValues = [
+      body.pickupLat,
+      body.pickupLng,
+      body.dropoffLat,
+      body.dropoffLng,
+    ];
+
+    const hasAnyCoordinates = coordinateValues.some(
+      (value) => value !== undefined && value !== null && value !== ""
+    );
+
+    let pickupCoordinates: Coordinates | null = null;
+    let dropoffCoordinates: Coordinates | null = null;
+
+    if (hasAnyCoordinates) {
+      const pickupLatitude = parseCoordinate(body.pickupLat);
+      const pickupLongitude = parseCoordinate(body.pickupLng);
+      const dropoffLatitude = parseCoordinate(body.dropoffLat);
+      const dropoffLongitude = parseCoordinate(body.dropoffLng);
+
+      if (
+        pickupLatitude === null ||
+        pickupLongitude === null ||
+        dropoffLatitude === null ||
+        dropoffLongitude === null
+      ) {
+        return jsonError(
+          "Complete pickup and destination coordinates are required.",
+          400
+        );
+      }
+
+      pickupCoordinates = {
+        latitude: pickupLatitude,
+        longitude: pickupLongitude,
+      };
+
+      dropoffCoordinates = {
+        latitude: dropoffLatitude,
+        longitude: dropoffLongitude,
+      };
+
+      if (
+        !isValidCoordinates(pickupCoordinates) ||
+        !isValidCoordinates(dropoffCoordinates)
+      ) {
+        return jsonError("Invalid journey coordinates.", 400);
+      }
+
+      const sameCoordinates =
+        pickupCoordinates.latitude === dropoffCoordinates.latitude &&
+        pickupCoordinates.longitude === dropoffCoordinates.longitude;
+
+      if (sameCoordinates) {
+        return jsonError(
+          "Pickup and destination cannot be the same location.",
+          400
+        );
+      }
+    }
+
+    // 4. VALIDATE EXTRAS
+
+    const rawExtras = body.extras ?? [];
 
     if (
       !Array.isArray(rawExtras) ||
       rawExtras.length > 20 ||
       rawExtras.some(
-        (item: any) =>
-          !item ||
+        (item: unknown) =>
+          !isRecord(item) ||
           typeof item.id !== "string" ||
           !item.id.trim() ||
           !Number.isInteger(item.quantity) ||
-          item.quantity < 1 ||
-          item.quantity > 100
+          (item.quantity as number) < 1 ||
+          (item.quantity as number) > 100
       )
     ) {
-      return NextResponse.json(
-        { error: "Invalid additional services." },
-        { status: 400 }
-      );
+      return jsonError("Invalid additional services.", 400);
     }
 
     const extras = rawExtras as ExtraSelection[];
@@ -103,13 +232,10 @@ export async function POST(request: NextRequest) {
     const uniqueIds = [...new Set(extras.map((item) => item.id))];
 
     if (uniqueIds.length !== extras.length) {
-      return NextResponse.json(
-        { error: "Duplicate additional services." },
-        { status: 400 }
-      );
+      return jsonError("Duplicate additional services.", 400);
     }
 
-    // 4. LOAD VEHICLE
+    // 5. LOAD VEHICLE
 
     const vehicle = await prisma.vehicle.findFirst({
       where: {
@@ -122,13 +248,10 @@ export async function POST(request: NextRequest) {
     });
 
     if (!vehicle) {
-      return NextResponse.json(
-        { error: "Selected vehicle is unavailable." },
-        { status: 404 }
-      );
+      return jsonError("Selected vehicle is unavailable.", 404);
     }
 
-    // 5. FIND VEHICLE PRICE
+    // 6. FIND VEHICLE PRICE
 
     let pricingRule = await prisma.pricingRule.findFirst({
       where: {
@@ -150,13 +273,23 @@ export async function POST(request: NextRequest) {
     }
 
     if (!pricingRule) {
-      return NextResponse.json(
-        { error: "No active price exists for this vehicle." },
-        { status: 400 }
+      return jsonError(
+        "No active price exists for this vehicle.",
+        400
       );
     }
 
-    // 6. COMPANY SETTINGS
+    if (
+      !Number.isSafeInteger(pricingRule.amountCents) ||
+      pricingRule.amountCents < 0
+    ) {
+      return jsonError(
+        "Invalid vehicle pricing configuration.",
+        500
+      );
+    }
+
+    // 7. COMPANY SETTINGS
 
     const settings = await prisma.companySettings.findUnique({
       where: {
@@ -165,49 +298,99 @@ export async function POST(request: NextRequest) {
     });
 
     if (!settings) {
-      return NextResponse.json(
-        { error: "Company pricing settings are missing." },
-        { status: 500 }
+      return jsonError(
+        "Company pricing settings are missing.",
+        500
       );
     }
 
     if (pricingRule.currency !== settings.currency) {
-      return NextResponse.json(
-        { error: "Vehicle price currency does not match company currency." },
-        { status: 500 }
+      return jsonError(
+        "Vehicle price currency does not match company currency.",
+        500
       );
     }
 
-    // 7. GOOGLE ROUTES API
+    const longDistanceWarningKm =
+      settings.longDistanceWarningKm.toNumber();
 
-    const googleResponse = await fetch(
-      "https://routes.googleapis.com/directions/v2:computeRoutes",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Goog-Api-Key": googleApiKey,
-          "X-Goog-FieldMask":
-            "routes.distanceMeters,routes.duration",
-        },
-        body: JSON.stringify({
-          origin: {
-            address: pickup,
+    if (
+      !Number.isFinite(longDistanceWarningKm) ||
+      longDistanceWarningKm <= 0
+    ) {
+      return jsonError(
+        "Invalid long-distance pricing configuration.",
+        500
+      );
+    }
+
+    // 8. GOOGLE ROUTES API
+    //
+    // Selected Google Places coordinates are preferred.
+    // Address-based routing remains available for older callers
+    // that do not yet send coordinates.
+
+    const origin = pickupCoordinates
+      ? {
+          location: {
+            latLng: {
+              latitude: pickupCoordinates.latitude,
+              longitude: pickupCoordinates.longitude,
+            },
           },
-          destination: {
-            address: dropoff,
+        }
+      : {
+          address: pickup,
+        };
+
+    const destination = dropoffCoordinates
+      ? {
+          location: {
+            latLng: {
+              latitude: dropoffCoordinates.latitude,
+              longitude: dropoffCoordinates.longitude,
+            },
           },
-          travelMode: "DRIVE",
-          routingPreference: "TRAFFIC_AWARE",
-          computeAlternativeRoutes: false,
-          languageCode: "en-CA",
-          regionCode: "CA",
-          units: "METRIC",
-        }),
-        cache: "no-store",
-        signal: AbortSignal.timeout(15000),
-      }
-    );
+        }
+      : {
+          address: dropoff,
+        };
+
+    let googleResponse: Response;
+
+    try {
+      googleResponse = await fetch(
+        "https://routes.googleapis.com/directions/v2:computeRoutes",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": googleApiKey,
+            "X-Goog-FieldMask":
+              "routes.distanceMeters,routes.duration",
+          },
+          body: JSON.stringify({
+            origin,
+            destination,
+            travelMode: "DRIVE",
+            routingPreference: "TRAFFIC_UNAWARE",
+            computeAlternativeRoutes: false,
+            languageCode: "en-CA",
+            regionCode: "CA",
+            units: "METRIC",
+          }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+    } catch (error) {
+      console.error("Google Routes API request failed:", error);
+
+      return jsonError(
+        "Route calculation is temporarily unavailable.",
+        502
+      );
+    }
 
     if (!googleResponse.ok) {
       console.error(
@@ -215,9 +398,9 @@ export async function POST(request: NextRequest) {
         await googleResponse.text()
       );
 
-      return NextResponse.json(
-        { error: "Route calculation is temporarily unavailable." },
-        { status: 502 }
+      return jsonError(
+        "Route calculation is temporarily unavailable.",
+        502
       );
     }
 
@@ -229,10 +412,7 @@ export async function POST(request: NextRequest) {
       !Number.isFinite(route.distanceMeters) ||
       route.distanceMeters <= 0
     ) {
-      return NextResponse.json(
-        { error: "No valid route was found." },
-        { status: 404 }
-      );
+      return jsonError("No valid route was found.", 404);
     }
 
     const distanceMeters = route.distanceMeters;
@@ -246,13 +426,10 @@ export async function POST(request: NextRequest) {
       !Number.isFinite(durationSeconds) ||
       durationSeconds <= 0
     ) {
-      return NextResponse.json(
-        { error: "Invalid journey duration." },
-        { status: 502 }
-      );
+      return jsonError("Invalid journey duration.", 502);
     }
 
-    // 8. MINIMUM FARE
+    // 9. MINIMUM FARE
 
     const minimumFare = await prisma.pricingRule.findFirst({
       where: {
@@ -267,16 +444,26 @@ export async function POST(request: NextRequest) {
     const minimumFareCents = minimumFare?.amountCents ?? 0;
 
     if (
-      minimumFare &&
-      minimumFare.currency !== settings.currency
+      !Number.isSafeInteger(minimumFareCents) ||
+      minimumFareCents < 0
     ) {
-      return NextResponse.json(
-        { error: "Minimum fare currency does not match company currency." },
-        { status: 500 }
+      return jsonError(
+        "Invalid minimum fare configuration.",
+        500
       );
     }
 
-    // 9. DISTANCE FARE
+    if (
+      minimumFare &&
+      minimumFare.currency !== settings.currency
+    ) {
+      return jsonError(
+        "Minimum fare currency does not match company currency.",
+        500
+      );
+    }
+
+    // 10. DISTANCE FARE
 
     const distanceFareCents = Math.round(
       (distanceMeters * pricingRule.amountCents) / 1000
@@ -287,7 +474,17 @@ export async function POST(request: NextRequest) {
       minimumFareCents
     );
 
-    // 10. EXTRA SERVICES
+    if (
+      !Number.isSafeInteger(distanceFareCents) ||
+      !Number.isSafeInteger(journeyFareCents)
+    ) {
+      return jsonError(
+        "Calculated journey price is invalid.",
+        500
+      );
+    }
+
+    // 11. EXTRA SERVICES
 
     let extrasTotalCents = 0;
 
@@ -310,9 +507,9 @@ export async function POST(request: NextRequest) {
       });
 
       if (activeServices.length !== uniqueIds.length) {
-        return NextResponse.json(
-          { error: "An additional service is unavailable." },
-          { status: 400 }
+        return jsonError(
+          "An additional service is unavailable.",
+          400
         );
       }
 
@@ -322,27 +519,37 @@ export async function POST(request: NextRequest) {
         );
 
         if (!service) {
-          return NextResponse.json(
-            { error: "An additional service was not found." },
-            { status: 400 }
+          return jsonError(
+            "An additional service was not found.",
+            400
           );
         }
 
         if (service.currency !== settings.currency) {
-          return NextResponse.json(
-            {
-              error: `${service.name} uses a different currency.`,
-            },
-            { status: 500 }
+          return jsonError(
+            `${service.name} uses a different currency.`,
+            500
           );
         }
 
-        if (selection.quantity > service.maxQuantity) {
-          return NextResponse.json(
-            {
-              error: `${service.name}: quantity exceeds the limit.`,
-            },
-            { status: 400 }
+        if (
+          !Number.isSafeInteger(service.priceCents) ||
+          service.priceCents < 0
+        ) {
+          return jsonError(
+            `${service.name} has invalid pricing.`,
+            500
+          );
+        }
+
+        if (
+          !Number.isInteger(service.maxQuantity) ||
+          service.maxQuantity < 1 ||
+          selection.quantity > service.maxQuantity
+        ) {
+          return jsonError(
+            `${service.name}: quantity exceeds the limit.`,
+            400
           );
         }
 
@@ -351,10 +558,23 @@ export async function POST(request: NextRequest) {
             ? 1
             : selection.quantity;
 
-        const totalCents =
-          service.priceCents * quantity;
+        const totalCents = service.priceCents * quantity;
+
+        if (!Number.isSafeInteger(totalCents)) {
+          return jsonError(
+            "Additional service price is invalid.",
+            500
+          );
+        }
 
         extrasTotalCents += totalCents;
+
+        if (!Number.isSafeInteger(extrasTotalCents)) {
+          return jsonError(
+            "Additional services total is invalid.",
+            500
+          );
+        }
 
         extraBreakdown.push({
           id: service.id,
@@ -366,10 +586,14 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 11. SUBTOTAL AND TAX
+    // 12. SUBTOTAL AND TAX
 
     const subtotalCents =
       journeyFareCents + extrasTotalCents;
+
+    if (!Number.isSafeInteger(subtotalCents)) {
+      return jsonError("Booking subtotal is invalid.", 500);
+    }
 
     const taxCents = Math.round(
       (subtotalCents * settings.taxRateBasisPoints) / 10000
@@ -377,12 +601,23 @@ export async function POST(request: NextRequest) {
 
     const totalCents = subtotalCents + taxCents;
 
-    // 12. LONG DISTANCE WARNING
+    if (
+      !Number.isSafeInteger(taxCents) ||
+      !Number.isSafeInteger(totalCents) ||
+      totalCents <= 0
+    ) {
+      return jsonError("Booking total is invalid.", 500);
+    }
+
+    // 13. LONG DISTANCE WARNING
+    //
+    // The threshold itself is included.
+    // Example: 250 km is long distance when threshold is 250 km.
 
     const isLongDistance =
-    distanceKm > settings.longDistanceWarningKm.toNumber();
+      distanceKm >= longDistanceWarningKm;
 
-    // 13. RESPONSE
+    // 14. RESPONSE
 
     return NextResponse.json({
       currency: settings.currency,
@@ -394,7 +629,7 @@ export async function POST(request: NextRequest) {
       durationMinutes: Math.ceil(durationSeconds / 60),
 
       isLongDistance,
-      longDistanceWarningKm: settings.longDistanceWarningKm,
+      longDistanceWarningKm,
 
       breakdown: {
         vehicleName: `${vehicle.brand} ${vehicle.model}`,

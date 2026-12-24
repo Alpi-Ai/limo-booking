@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
@@ -16,7 +17,6 @@ export async function POST(req: NextRequest) {
   }
 
   const stripe = new Stripe(secretKey);
-
   const signature = req.headers.get("stripe-signature");
 
   if (!signature) {
@@ -51,7 +51,10 @@ export async function POST(req: NextRequest) {
     });
 
     if (existingEvent?.status === "PROCESSED") {
-      return NextResponse.json({ received: true, duplicate: true });
+      return NextResponse.json({
+        received: true,
+        duplicate: true,
+      });
     }
 
     await prisma.stripeWebhookEvent.upsert({
@@ -68,14 +71,30 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    /*
+     * Successful Checkout payment
+     */
     if (
       event.type === "checkout.session.completed" ||
       event.type === "checkout.session.async_payment_succeeded"
     ) {
       const session = event.data.object as Stripe.Checkout.Session;
 
+      // Asynchronous payment methods may complete later.
       if (session.payment_status !== "paid") {
-        return NextResponse.json({ received: true });
+        await prisma.stripeWebhookEvent.update({
+          where: { stripeEventId: event.id },
+          data: {
+            status: "PROCESSED",
+            processedAt: new Date(),
+            errorMessage: null,
+          },
+        });
+
+        return NextResponse.json({
+          received: true,
+          awaitingPayment: true,
+        });
       }
 
       const paymentId = session.metadata?.paymentId;
@@ -84,6 +103,14 @@ export async function POST(req: NextRequest) {
 
       if (!paymentId || !bookingGroupId || !bookingId) {
         throw new Error("Stripe session metadata is incomplete.");
+      }
+
+      if (
+        !session.amount_total ||
+        !session.currency ||
+        session.amount_total <= 0
+      ) {
+        throw new Error("Stripe session amount or currency is invalid.");
       }
 
       const payment = await prisma.payment.findUnique({
@@ -96,12 +123,30 @@ export async function POST(req: NextRequest) {
 
       if (
         payment.amountCents !== session.amount_total ||
-        payment.currency.toLowerCase() !== session.currency
+        payment.currency.toLowerCase() !== session.currency.toLowerCase()
       ) {
         throw new Error("Stripe payment amount or currency mismatch.");
       }
 
+      if (
+        payment.stripeCheckoutSessionId &&
+        payment.stripeCheckoutSessionId !== session.id
+      ) {
+        throw new Error("Stripe Checkout session does not match payment.");
+      }
+
       await prisma.$transaction(async (tx) => {
+        const booking = await tx.booking.findFirst({
+          where: {
+            id: bookingId,
+            bookingGroupId,
+          },
+        });
+
+        if (!booking) {
+          throw new Error("Booking does not belong to the payment group.");
+        }
+
         await tx.payment.update({
           where: { id: paymentId },
           data: {
@@ -111,7 +156,7 @@ export async function POST(req: NextRequest) {
               typeof session.payment_intent === "string"
                 ? session.payment_intent
                 : undefined,
-            paidAt: new Date(),
+            paidAt: payment.paidAt ?? new Date(),
           },
         });
 
@@ -135,41 +180,97 @@ export async function POST(req: NextRequest) {
           },
         });
       });
-    } else if (
+    }
+
+    /*
+     * Failed or expired Checkout session
+     */
+    else if (
       event.type === "checkout.session.async_payment_failed" ||
       event.type === "checkout.session.expired"
     ) {
       const session = event.data.object as Stripe.Checkout.Session;
-      const paymentId = session.metadata?.paymentId;
 
-      if (paymentId) {
-        await prisma.payment.updateMany({
+      const paymentId = session.metadata?.paymentId;
+      const bookingGroupId = session.metadata?.bookingGroupId;
+      const bookingId = session.metadata?.bookingId;
+
+      if (!paymentId || !bookingGroupId || !bookingId) {
+        throw new Error("Failed session metadata is incomplete.");
+      }
+
+      await prisma.$transaction(async (tx) => {
+        const payment = await tx.payment.findUnique({
+          where: { id: paymentId },
+        });
+
+        if (!payment || payment.bookingGroupId !== bookingGroupId) {
+          throw new Error("Payment record could not be verified.");
+        }
+
+        if (
+          payment.stripeCheckoutSessionId &&
+          payment.stripeCheckoutSessionId !== session.id
+        ) {
+          throw new Error("Stripe Checkout session does not match payment.");
+        }
+
+        const newPaymentStatus =
+          event.type === "checkout.session.expired"
+            ? "CANCELLED"
+            : "FAILED";
+
+        const updatedPayment = await tx.payment.updateMany({
           where: {
             id: paymentId,
+            bookingGroupId,
             status: "PENDING",
           },
           data: {
-            status:
-              event.type === "checkout.session.expired"
-                ? "CANCELLED"
-                : "FAILED",
+            status: newPaymentStatus,
           },
         });
-      }
 
-      await prisma.stripeWebhookEvent.update({
-        where: { stripeEventId: event.id },
-        data: {
-          status: "PROCESSED",
-          processedAt: new Date(),
-        },
+        // Only cancel a booking when its payment was still pending.
+        if (updatedPayment.count > 0) {
+          await tx.booking.updateMany({
+            where: {
+              id: bookingId,
+              bookingGroupId,
+              status: "PENDING_PAYMENT",
+            },
+            data: {
+              status: "CANCELLED",
+              cancelledAt: new Date(),
+              cancellationReason:
+                event.type === "checkout.session.expired"
+                  ? "Stripe Checkout session expired."
+                  : "Stripe payment failed.",
+            },
+          });
+        }
+
+        await tx.stripeWebhookEvent.update({
+          where: { stripeEventId: event.id },
+          data: {
+            status: "PROCESSED",
+            processedAt: new Date(),
+            errorMessage: null,
+          },
+        });
       });
-    } else {
+    }
+
+    /*
+     * Other Stripe events
+     */
+    else {
       await prisma.stripeWebhookEvent.update({
         where: { stripeEventId: event.id },
         data: {
           status: "PROCESSED",
           processedAt: new Date(),
+          errorMessage: null,
         },
       });
     }
@@ -178,14 +279,20 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("Stripe webhook processing error:", error);
 
-    await prisma.stripeWebhookEvent.update({
-      where: { stripeEventId: event.id },
-      data: {
-        status: "FAILED",
-        errorMessage:
-          error instanceof Error ? error.message : "Webhook processing failed.",
-      },
-    });
+    try {
+      await prisma.stripeWebhookEvent.update({
+        where: { stripeEventId: event.id },
+        data: {
+          status: "FAILED",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : "Webhook processing failed.",
+        },
+      });
+    } catch (updateError) {
+      console.error("Could not update webhook event:", updateError);
+    }
 
     return NextResponse.json(
       { error: "Webhook processing failed." },

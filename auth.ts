@@ -1,4 +1,3 @@
-
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 
@@ -39,7 +38,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const { email, password } = validation.data;
 
         const user = await prisma.user.findUnique({
-          where: { email },
+          where: {
+            email,
+          },
           select: {
             id: true,
             email: true,
@@ -62,13 +63,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null;
         }
 
+        // Driver accounts must have an active driver profile.
         if (user.role === "DRIVER") {
           const driver = await prisma.driver.findUnique({
-            where: { userId: user.id },
-            select: { status: true },
+            where: {
+              userId: user.id,
+            },
+            select: {
+              status: true,
+            },
           });
 
-          if (!driver || driver.status === "INACTIVE") {
+          if (!driver || driver.status !== "ACTIVE") {
             return null;
           }
         }
@@ -92,8 +98,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
 
     async session({ session, token }) {
-      if (session.user && token.sub && token.role) {
+      if (session.user && token.sub) {
         session.user.id = token.sub;
+      }
+
+      if (session.user && token.role) {
         session.user.role = token.role;
       }
 

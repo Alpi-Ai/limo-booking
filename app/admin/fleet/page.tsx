@@ -1,8 +1,6 @@
-
 import { redirect } from "next/navigation";
 import { auth } from "../../../auth";
 import { prisma } from "../../../lib/prisma";
-import AdminSidebar from "../components/admin-sidebar";
 import { createVehicle, updateVehicleStatus } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -55,10 +53,8 @@ export default async function AdminFleetPage() {
   ).length;
 
   return (
-    <main className="flex min-h-screen bg-[#f7f2ed] text-[#171717]">
-      <AdminSidebar />
-
-      <section className="min-w-0 flex-1 px-6 py-8 sm:px-10">
+    <div className="min-h-screen bg-[#f7f2ed] text-[#171717]">
+      <section className="min-w-0 px-6 py-8 sm:px-10">
         <header className="flex flex-col justify-between gap-5 border-b border-[#ded5cc] pb-7 sm:flex-row sm:items-center">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#c58b48]">
@@ -283,7 +279,8 @@ export default async function AdminFleetPage() {
                         passengers
                         <p className="mt-1 text-xs text-[#81766b]">
                           {vehicle.luggageCapacity ??
-                            vehicle.category.luggageCapacity} bags
+                            vehicle.category.luggageCapacity}{" "}
+                          bags
                         </p>
                       </td>
 
@@ -334,6 +331,6 @@ export default async function AdminFleetPage() {
           )}
         </section>
       </section>
-    </main>
+    </div>
   );
 }

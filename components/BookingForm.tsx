@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
 
 type SelectedPlace = {
   address: string;
+  placeId: string;
   latitude: number;
   longitude: number;
 };
@@ -20,7 +22,7 @@ const TIME_ZONE = "America/Toronto";
 const MINIMUM_NOTICE_HOURS = 2;
 const MAX_ADVANCE_DAYS = 90;
 const TIME_INTERVAL_MINUTES = 5;
-const LONG_DISTANCE_WARNING_KM = 300;
+const LONG_DISTANCE_WARNING_KM = 250;
 
 function getTorontoDateTime(offsetHours = 0) {
   const date = new Date(Date.now() + offsetHours * 60 * 60 * 1000);
@@ -74,35 +76,6 @@ function addDaysToDate(dateString: string, days: number) {
   const date = new Date(`${dateString}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().split("T")[0];
-}
-
-function calculateDistanceKm(
-  first: SelectedPlace,
-  second: SelectedPlace
-) {
-  const earthRadius = 6371;
-
-  const toRadians = (value: number) => (value * Math.PI) / 180;
-
-  const latitudeDifference = toRadians(
-    second.latitude - first.latitude
-  );
-
-  const longitudeDifference = toRadians(
-    second.longitude - first.longitude
-  );
-
-  const a =
-    Math.sin(latitudeDifference / 2) ** 2 +
-    Math.cos(toRadians(first.latitude)) *
-      Math.cos(toRadians(second.latitude)) *
-      Math.sin(longitudeDifference / 2) ** 2;
-
-  return (
-    earthRadius *
-    2 *
-    Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-  );
 }
 
 function formatTime(value: string) {
@@ -232,9 +205,11 @@ export default function BookingForm() {
   const [mapsReady, setMapsReady] = useState(false);
   const [mapsError, setMapsError] = useState("");
   const [activeField, setActiveField] = useState<Field | null>(null);
-  const [distanceWarning, setDistanceWarning] = useState("");
 
   const [timeMenuOpen, setTimeMenuOpen] = useState(false);
+  const [distanceModalOpen, setDistanceModalOpen] = useState(false);
+  const [distanceKm, setDistanceKm] = useState<number | null>(null);
+  const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
 
   const placesLibrary = useRef<any>(null);
   const pickupToken = useRef<any>(null);
@@ -250,26 +225,18 @@ export default function BookingForm() {
   const minimumDateTime = getRoundedMinimumTime();
   const maximumDate = addDaysToDate(today, MAX_ADVANCE_DAYS);
 
-  const passengerOptions = Array.from(
-    { length: 14 },
-    (_, index) => ({
-      value: String(index + 1),
-      label: `${index + 1} ${
-        index === 0 ? "Passenger" : "Passengers"
-      }`,
-    })
-  );
+  const passengerOptions = Array.from({ length: 14 }, (_, index) => ({
+    value: String(index + 1),
+    label: `${index + 1} ${index === 0 ? "Passenger" : "Passengers"}`,
+  }));
 
-  const luggageOptions = Array.from(
-    { length: 11 },
-    (_, index) => ({
-      value: String(index),
-      label: `${index} ${index === 1 ? "Bag" : "Bags"}`,
-    })
-  );
+  const luggageOptions = Array.from({ length: 11 }, (_, index) => ({
+    value: String(index),
+    label: `${index} ${index === 1 ? "Bag" : "Bags"}`,
+  }));
 
   const timeOptions = Array.from(
-    { length: 24 * 60 / TIME_INTERVAL_MINUTES },
+    { length: (24 * 60) / TIME_INTERVAL_MINUTES },
     (_, index) => {
       const totalMinutes = index * TIME_INTERVAL_MINUTES;
       const hours = Math.floor(totalMinutes / 60);
@@ -309,11 +276,8 @@ export default function BookingForm() {
 
         placesLibrary.current = places;
 
-        pickupToken.current =
-          new places.AutocompleteSessionToken();
-
-        dropoffToken.current =
-          new places.AutocompleteSessionToken();
+        pickupToken.current = new places.AutocompleteSessionToken();
+        dropoffToken.current = new places.AutocompleteSessionToken();
 
         setMapsReady(true);
         setMapsError("");
@@ -425,19 +389,25 @@ export default function BookingForm() {
 
       await place.fetchFields({
         fields: [
+          "id",
           "formattedAddress",
           "location",
           "addressComponents",
         ],
       });
 
-      if (!place.formattedAddress || !place.location) {
-        throw new Error("Place details are missing.");
+      if (
+        !place.id ||
+        !place.formattedAddress ||
+        !place.location
+      ) {
+        throw new Error(
+          "Google Place ID, address or coordinates are missing."
+        );
       }
 
       const country = place.addressComponents?.find(
-        (component: any) =>
-          component.types?.includes("country")
+        (component: any) => component.types?.includes("country")
       );
 
       if (country?.shortText !== "CA") {
@@ -445,9 +415,9 @@ export default function BookingForm() {
         return;
       }
 
-      // Görünen adres ve koordinatlar aynı Google Place nesnesinden gelir.
       const selected: SelectedPlace = {
         address: place.formattedAddress,
+        placeId: place.id,
         latitude: place.location.lat(),
         longitude: place.location.lng(),
       };
@@ -472,7 +442,8 @@ export default function BookingForm() {
 
       setActiveField(null);
       setMapsError("");
-      setDistanceWarning("");
+      setDistanceModalOpen(false);
+      setDistanceKm(null);
     } catch (error) {
       console.error("Place selection error:", error);
 
@@ -548,40 +519,132 @@ export default function BookingForm() {
     return true;
   }
 
-  function continueToFleet() {
-    if (!pickup || !dropoff) return;
+  function continueToFleet(
+    longDistanceConfirmed = false,
+    calculatedDistanceKm: number | null = distanceKm
+  ) {
+    if (!pickup || !dropoff) {
+      setMapsError("Please select both addresses from Google's suggestions.");
+      return;
+    }
 
-    const form = document.querySelector(
-      "#quick-booking-form"
-    ) as HTMLFormElement | null;
+    if (!pickup.placeId || !dropoff.placeId) {
+      setMapsError(
+        "Please select both addresses from Google's suggestions so their Google Place IDs can be saved."
+      );
+      return;
+    }
 
-    if (!form) return;
-
-    const data = new FormData(form);
     const params = new URLSearchParams();
-
-    data.forEach((value, key) => {
-      params.set(key, value.toString());
-    });
 
     params.set("pickup", pickup.address);
     params.set("dropoff", dropoff.address);
 
+    params.set("pickupPlaceId", pickup.placeId);
+    params.set("dropoffPlaceId", dropoff.placeId);
+
     params.set("pickupLat", pickup.latitude.toString());
     params.set("pickupLng", pickup.longitude.toString());
+
     params.set("dropoffLat", dropoff.latitude.toString());
     params.set("dropoffLng", dropoff.longitude.toString());
 
-    params.set("distanceKm", calculateDistanceKm(pickup, dropoff).toFixed(2));
+    params.set("date", pickupDate);
+    params.set("time", pickupTime);
+    params.set("passengers", passengers);
+    params.set("luggage", luggage);
+
+    if (calculatedDistanceKm !== null) {
+      params.set("distanceKm", calculatedDistanceKm.toFixed(2));
+    }
+
+    params.set(
+      "longDistanceConfirmed",
+      longDistanceConfirmed ? "true" : "false"
+    );
 
     window.location.href = `/fleet?${params.toString()}`;
+  }
+
+  async function calculateDrivingDistance() {
+    if (!pickup || !dropoff) {
+      setMapsError(
+        "Please select both pickup and destination addresses from Google's suggestions."
+      );
+      return;
+    }
+
+    if (!pickup.placeId || !dropoff.placeId) {
+      setMapsError(
+        "Please select both addresses from Google's suggestions."
+      );
+      return;
+    }
+
+    setIsCalculatingDistance(true);
+    setMapsError("");
+
+    try {
+      const response = await fetch("/api/route-distance", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          origin: {
+            latitude: pickup.latitude,
+            longitude: pickup.longitude,
+          },
+          destination: {
+            latitude: dropoff.latitude,
+            longitude: dropoff.longitude,
+          },
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.error || "Unable to calculate the driving distance."
+        );
+      }
+
+      const calculatedDistance = Number(result.distanceKm);
+
+      if (
+        !Number.isFinite(calculatedDistance) ||
+        calculatedDistance <= 0
+      ) {
+        throw new Error("Google returned an invalid driving distance.");
+      }
+
+      setDistanceKm(calculatedDistance);
+
+      if (calculatedDistance >= LONG_DISTANCE_WARNING_KM) {
+        setDistanceModalOpen(true);
+      } else {
+        continueToFleet(false, calculatedDistance);
+      }
+    } catch (error) {
+      console.error("Driving distance calculation error:", error);
+
+      setMapsError(
+        error instanceof Error
+          ? error.message
+          : "Unable to calculate the driving distance. Please try again."
+      );
+    } finally {
+      setIsCalculatingDistance(false);
+    }
   }
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     setMapsError("");
-    setDistanceWarning("");
+    setDistanceModalOpen(false);
+    setDistanceKm(null);
 
     const form = e.currentTarget;
 
@@ -594,7 +657,14 @@ export default function BookingForm() {
       return;
     }
 
-    if (!passengers || !luggage) {
+    if (!pickup.placeId || !dropoff.placeId) {
+      setMapsError(
+        "Please select both addresses from Google's suggestions."
+      );
+      return;
+    }
+
+    if (!passengers || luggage === "") {
       setMapsError("Please select passengers and luggage.");
       return;
     }
@@ -607,20 +677,19 @@ export default function BookingForm() {
       return;
     }
 
-    if (!validateDateTime()) return;
-
-    const distance = calculateDistanceKm(pickup, dropoff);
-
-    if (distance > LONG_DISTANCE_WARNING_KM) {
-      setDistanceWarning(
-        `This journey is approximately ${Math.round(
-          distance
-        )} km in a straight line. Please confirm that this long-distance journey is within our service area.`
-      );
+    if (pickup.placeId === dropoff.placeId) {
+      setMapsError("Pickup and destination cannot be the same.");
       return;
     }
 
-    continueToFleet();
+    if (!validateDateTime()) return;
+
+    calculateDrivingDistance();
+  }
+
+  function handleGoBack() {
+    setDistanceModalOpen(false);
+    setDistanceKm(null);
   }
 
   return (
@@ -670,7 +739,8 @@ export default function BookingForm() {
                   setPickupText(e.target.value);
                   setPickup(null);
                   setPickupSuggestions([]);
-                  setDistanceWarning("");
+                  setDistanceModalOpen(false);
+                  setDistanceKm(null);
                   setMapsError("");
                 }}
                 className="h-11 w-full rounded-lg border border-white/10 bg-[#202020] px-3 text-xs text-white outline-none transition placeholder:text-[#999] focus:border-[#d9a45f]"
@@ -723,7 +793,8 @@ export default function BookingForm() {
                   setDropoffText(e.target.value);
                   setDropoff(null);
                   setDropoffSuggestions([]);
-                  setDistanceWarning("");
+                  setDistanceModalOpen(false);
+                  setDistanceKm(null);
                   setMapsError("");
                 }}
                 className="h-11 w-full rounded-lg border border-white/10 bg-[#202020] px-3 text-xs text-white outline-none transition placeholder:text-[#999] focus:border-[#d9a45f]"
@@ -779,6 +850,8 @@ export default function BookingForm() {
                   setPickupDate(e.target.value);
                   setPickupTime("");
                   setTimeMenuOpen(false);
+                  setDistanceModalOpen(false);
+                  setDistanceKm(null);
                   setMapsError("");
                 }}
                 className="h-10 w-full cursor-pointer rounded-lg border border-white/10 bg-white px-3 text-xs text-black outline-none focus:border-[#d9a45f]"
@@ -821,6 +894,8 @@ export default function BookingForm() {
                         onClick={() => {
                           setPickupTime(time);
                           setTimeMenuOpen(false);
+                          setDistanceModalOpen(false);
+                          setDistanceKm(null);
                           setMapsError("");
                         }}
                         className={`block w-full px-3 py-2 text-left text-xs transition hover:bg-[#f7f2ed] ${
@@ -846,7 +921,12 @@ export default function BookingForm() {
               value={passengers}
               placeholder="Select passengers"
               options={passengerOptions}
-              onChange={setPassengers}
+              onChange={(value) => {
+                setPassengers(value);
+                setDistanceModalOpen(false);
+                setDistanceKm(null);
+                setMapsError("");
+              }}
             />
 
             <CustomDropdown
@@ -854,7 +934,12 @@ export default function BookingForm() {
               value={luggage}
               placeholder="Select luggage"
               options={luggageOptions}
-              onChange={setLuggage}
+              onChange={(value) => {
+                setLuggage(value);
+                setDistanceModalOpen(false);
+                setDistanceKm(null);
+                setMapsError("");
+              }}
             />
           </div>
 
@@ -867,40 +952,91 @@ export default function BookingForm() {
             </p>
           )}
 
-          {distanceWarning && (
-            <div
-              role="alert"
-              className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4"
-            >
-              <p className="text-xs leading-5 text-amber-200">
-                {distanceWarning}
-              </p>
-
-              <button
-                type="button"
-                onClick={continueToFleet}
-                className="mt-3 rounded-lg bg-[#e3ae70] px-5 py-2 text-xs font-semibold text-black transition hover:bg-[#c58b48]"
-              >
-                Continue Anyway
-              </button>
-            </div>
-          )}
-
-          {!mapsReady && !mapsError && (
-            <p className="mt-3 text-[10px] text-white/40">
-              Loading address suggestions...
-            </p>
-          )}
-
           <button
             type="submit"
-            disabled={!mapsReady}
-            className="mt-5 h-11 w-full rounded-full bg-[#e3ae70] text-xs font-semibold text-[#171717] transition-all duration-300 hover:bg-[#c58b48] hover:shadow-[0_4px_15px_rgba(197,139,72,0.25)] disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!mapsReady || isCalculatingDistance}
+            className="mt-5 flex h-11 w-full items-center justify-center rounded-full bg-[#e3ae70] text-xs font-semibold text-[#171717] transition-all duration-300 hover:bg-[#c58b48] hover:shadow-[0_4px_15px_rgba(197,139,72,0.25)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Find Vehicles
+            {isCalculatingDistance ? "Calculating Route..." : "Find Vehicles"}
           </button>
         </form>
       </div>
+
+      {distanceModalOpen && distanceKm !== null && (
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              handleGoBack();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="long-distance-title"
+            className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-[#d9a45f]/40 bg-[#111111] p-6 shadow-[0_25px_80px_rgba(0,0,0,0.55)] sm:p-8"
+          >
+            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-[#d9a45f]/40 bg-[#d9a45f]/10 text-2xl text-[#e3ae70]">
+              !
+            </div>
+
+            <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[#d9a45f]">
+              Journey Distance Confirmation
+            </p>
+
+            <h2
+              id="long-distance-title"
+              className="mt-3 text-2xl font-semibold text-white sm:text-3xl"
+            >
+              Long-Distance Journey
+            </h2>
+
+            <p className="mt-3 text-sm leading-6 text-white/65">
+              Your selected journey is at or above our standard 250 km service
+              distance. Please confirm that you would like to continue.
+            </p>
+
+            <div className="my-6 rounded-xl border border-white/10 bg-white/[0.04] p-5">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/45">
+                Estimated driving distance
+              </p>
+
+              <p className="mt-2 text-3xl font-bold text-[#e3ae70]">
+                {distanceKm.toFixed(1)} km
+              </p>
+
+              <p className="mt-1 text-[10px] text-white/40">
+                Calculated using Google Maps driving route.
+              </p>
+            </div>
+
+            <p className="text-xs leading-5 text-white/55">
+              By continuing, you confirm that you want to proceed with this
+              long-distance journey and view the available vehicles.
+            </p>
+
+            <div className="mt-7 grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={handleGoBack}
+                className="h-12 rounded-full border border-white/20 bg-transparent px-5 text-xs font-semibold text-white transition hover:border-white/40 hover:bg-white/5"
+              >
+                Go Back
+              </button>
+
+              <button
+                type="button"
+                onClick={() => continueToFleet(true, distanceKm)}
+                className="h-12 rounded-full bg-[#e3ae70] px-5 text-xs font-bold text-[#171717] transition hover:bg-[#c58b48]"
+              >
+                Confirm & Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

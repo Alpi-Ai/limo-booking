@@ -1,4 +1,3 @@
-
 "use client";
 
 import Link from "next/link";
@@ -8,14 +7,14 @@ import { signOut } from "next-auth/react";
 const menuItems = [
   { label: "Dashboard", icon: "◈", href: "/admin" },
   { label: "Bookings", icon: "▣", href: "/admin/bookings" },
-  { label: "Dispatch Center", icon: "⇄", href: null },
+  { label: "Dispatch Center", icon: "⇄", href: "/admin/dispatch" },
   { label: "Fleet", icon: "🚘", href: "/admin/fleet" },
   { label: "Drivers", icon: "♙", href: "/admin/drivers" },
-  { label: "Customers", icon: "♧", href: null },
-  { label: "Pricing", icon: "$", href: null },
-  { label: "Payments", icon: "▤", href: null },
-  { label: "Reports", icon: "▥", href: null },
-  { label: "Settings", icon: "⚙", href: null },
+  { label: "Customers", icon: "♧", href: "/admin/customers" },
+  { label: "Pricing", icon: "$", href: "/admin/pricing" },
+  { label: "Payments", icon: "▤", href: "/admin/payments" },
+  { label: "Reports", icon: "▥", href: "/admin/reports" },
+  { label: "Settings", icon: "⚙", href: "/admin/settings" },
 ];
 
 export default function AdminSidebar() {
@@ -41,10 +40,9 @@ export default function AdminSidebar() {
 
         {menuItems.map((item) => {
           const isActive =
-            item.href !== null &&
-            (pathname === item.href ||
-              (item.href !== "/admin" &&
-                pathname.startsWith(`${item.href}/`)));
+            pathname === item.href ||
+            (item.href !== "/admin" &&
+              pathname.startsWith(`${item.href}/`));
 
           const itemClass = `flex items-center gap-3 rounded-lg px-4 py-3 text-sm transition ${
             isActive
@@ -52,22 +50,15 @@ export default function AdminSidebar() {
               : "text-white/65 hover:bg-white/5 hover:text-white"
           }`;
 
-          return item.href ? (
-            <Link key={item.label} href={item.href} className={itemClass}>
-              <span className="w-5 text-center">{item.icon}</span>
-              <span>{item.label}</span>
-            </Link>
-          ) : (
-            <div
+          return (
+            <Link
               key={item.label}
-              className="flex cursor-not-allowed items-center gap-3 rounded-lg px-4 py-3 text-sm text-white/35"
+              href={item.href}
+              className={itemClass}
             >
               <span className="w-5 text-center">{item.icon}</span>
               <span>{item.label}</span>
-              <span className="ml-auto text-[9px] tracking-wider text-[#e3ae70]/60">
-                SOON
-              </span>
-            </div>
+            </Link>
           );
         })}
       </nav>
@@ -79,6 +70,7 @@ export default function AdminSidebar() {
         >
           ↪ Sign Out
         </button>
+
         <p className="mt-4 text-center text-[9px] tracking-wider text-white/30">
           TORONTO RIO · ADMIN
         </p>

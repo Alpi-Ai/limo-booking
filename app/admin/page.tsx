@@ -1,8 +1,6 @@
-
 import { redirect } from "next/navigation";
 import { auth } from "../../auth";
 import { prisma } from "../../lib/prisma";
-import AdminSidebar from "./components/admin-sidebar";
 
 export const dynamic = "force-dynamic";
 
@@ -49,18 +47,18 @@ export default async function AdminPage() {
   ];
 
   return (
-    <main className="flex min-h-screen bg-[#f7f2ed] text-[#171717]">
-      <AdminSidebar />
-
-      <section className="min-w-0 flex-1 px-6 py-8 sm:px-10">
+    <main className="min-h-screen bg-[#f7f2ed] text-[#171717]">
+      <section className="min-w-0 px-6 py-8 sm:px-10">
         <header className="flex flex-col justify-between gap-5 border-b border-[#ded5cc] pb-7 sm:flex-row sm:items-center">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#c58b48]">
               Business Overview
             </p>
+
             <h1 className="mt-3 text-3xl font-semibold tracking-tight">
               Dashboard
             </h1>
+
             <p className="mt-2 text-sm text-[#77716b]">
               Welcome back, {session.user.email}
             </p>
@@ -87,7 +85,9 @@ export default async function AdminPage() {
               >
                 <div className="flex items-center justify-between">
                   <p className="text-sm text-white/65">{stat.label}</p>
-                  <span className="text-xl text-[#e3ae70]">{stat.icon}</span>
+                  <span className="text-xl text-[#e3ae70]">
+                    {stat.icon}
+                  </span>
                 </div>
 
                 <p className="mt-5 text-4xl font-semibold tabular-nums text-[#e3ae70]">
@@ -120,14 +120,14 @@ export default async function AdminPage() {
             <div className="mt-6 rounded-xl border border-dashed border-[#ded5cc] px-5 py-10 text-center">
               <p className="text-sm font-semibold">No bookings yet</p>
               <p className="mt-2 text-xs text-[#77716b]">
-                New reservations will appear here after the booking process is
-                connected to the database.
+                New reservations will appear here after the booking process
+                is connected to the database.
               </p>
             </div>
           ) : (
             <p className="mt-6 text-sm text-[#625c56]">
-              There are {bookingCount} booking records in the database. Open
-              Bookings to review them.
+              There are {bookingCount} booking records in the database.
+              Open Bookings to review them.
             </p>
           )}
         </section>

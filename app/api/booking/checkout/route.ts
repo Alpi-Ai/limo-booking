@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import Stripe from "stripe";
+import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -31,6 +32,24 @@ function getStripe() {
   return new Stripe(secret);
 }
 
+function parseCoordinate(
+  value: string | undefined,
+  min: number,
+  max: number
+): number | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    return null;
+  }
+
+  return parsed;
+}
+
 function torontoLocalToUtc(date: string, time: string): Date {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error("Invalid pickup date.");
@@ -42,6 +61,16 @@ function torontoLocalToUtc(date: string, time: string): Date {
 
   const [year, month, day] = date.split("-").map(Number);
   const [hour, minute] = time.split(":").map(Number);
+
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    calendarDate.getUTCFullYear() !== year ||
+    calendarDate.getUTCMonth() !== month - 1 ||
+    calendarDate.getUTCDate() !== day
+  ) {
+    throw new Error("Invalid pickup date.");
+  }
 
   const desiredUtcMs = Date.UTC(year, month - 1, day, hour, minute);
   let candidateMs = desiredUtcMs;
@@ -61,7 +90,9 @@ function torontoLocalToUtc(date: string, time: string): Date {
     const values: Record<string, string> = {};
 
     for (const part of parts) {
-      if (part.type !== "literal") values[part.type] = part.value;
+      if (part.type !== "literal") {
+        values[part.type] = part.value;
+      }
     }
 
     const represented = Date.UTC(
@@ -84,7 +115,9 @@ function torontoLocalToUtc(date: string, time: string): Date {
   const values: Record<string, string> = {};
 
   for (const part of parts) {
-    if (part.type !== "literal") values[part.type] = part.value;
+    if (part.type !== "literal") {
+      values[part.type] = part.value;
+    }
   }
 
   const resolved =
@@ -102,6 +135,24 @@ function torontoLocalToUtc(date: string, time: string): Date {
 
 export async function POST(req: NextRequest) {
   try {
+    // Identify the currently authenticated customer.
+    const authSession = await auth();
+
+    const customerUserId =
+      authSession?.user?.role === "CUSTOMER"
+        ? authSession.user.id
+        : null;
+
+    if (
+      authSession?.user?.role === "CUSTOMER" &&
+      !customerUserId
+    ) {
+      return jsonError(
+        "Your customer session could not be verified. Please sign in again.",
+        401
+      );
+    }
+
     const body = (await req.json()) as CheckoutBody;
     const { trip, customer, vehicle, extras = [] } = body;
 
@@ -122,7 +173,10 @@ export async function POST(req: NextRequest) {
     if (
       trip.pickup.length > 500 ||
       trip.dropoff.length > 500 ||
-      customer.email.length > 254
+      customer.email.length > 254 ||
+      customer.firstName.length > 100 ||
+      customer.lastName.length > 100 ||
+      customer.phone.length > 40
     ) {
       return jsonError("One or more fields exceed the allowed length.");
     }
@@ -152,13 +206,63 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Validate Google Places coordinates.
+    const pickupLat = parseCoordinate(trip.pickupLat, -90, 90);
+    const pickupLng = parseCoordinate(trip.pickupLng, -180, 180);
+    const dropoffLat = parseCoordinate(trip.dropoffLat, -90, 90);
+    const dropoffLng = parseCoordinate(trip.dropoffLng, -180, 180);
+
+    const coordinateValues = [
+      trip.pickupLat,
+      trip.pickupLng,
+      trip.dropoffLat,
+      trip.dropoffLng,
+    ];
+
+    const hasAnyCoordinate = coordinateValues.some(
+      (value) => typeof value === "string" && value.trim() !== ""
+    );
+
+    const hasAllCoordinates =
+      pickupLat !== null &&
+      pickupLng !== null &&
+      dropoffLat !== null &&
+      dropoffLng !== null;
+
+    if (hasAnyCoordinate && !hasAllCoordinates) {
+      return jsonError(
+        "Pickup and destination coordinates are incomplete. Please select both addresses again."
+      );
+    }
+
+    const pickupPlaceId = trip.pickupPlaceId?.trim();
+    const dropoffPlaceId = trip.dropoffPlaceId?.trim();
+
+    if (
+      (pickupPlaceId && pickupPlaceId.length > 300) ||
+      (dropoffPlaceId && dropoffPlaceId.length > 300)
+    ) {
+      return jsonError("Invalid Google Places location identifier.");
+    }
+
+    if (hasAllCoordinates && pickupPlaceId && dropoffPlaceId) {
+      if (
+        pickupLat === dropoffLat &&
+        pickupLng === dropoffLng
+      ) {
+        return jsonError(
+          "Pickup and destination cannot be the same location."
+        );
+      }
+    }
+
     const pickupDateTime = torontoLocalToUtc(trip.date, trip.time);
 
     if (pickupDateTime.getTime() <= Date.now()) {
       return jsonError("Pickup date/time must be in the future.");
     }
 
-    // Always calculate the price on the server.
+    // Recalculate the quote on the server using the selected locations.
     const quoteResponse = await fetch(
       new URL("/api/booking/quote", req.url),
       {
@@ -169,6 +273,12 @@ export async function POST(req: NextRequest) {
           vehicleId: vehicle.id,
           pickup: trip.pickup,
           dropoff: trip.dropoff,
+          pickupPlaceId,
+          dropoffPlaceId,
+          pickupLat,
+          pickupLng,
+          dropoffLat,
+          dropoffLng,
           extras,
         }),
       }
@@ -183,8 +293,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (quote.currency !== "CAD" || !quote.breakdown) {
+    if (
+      quote.currency !== "CAD" ||
+      !quote.breakdown ||
+      !Number.isFinite(quote.distanceKm) ||
+      quote.distanceKm <= 0
+    ) {
       return jsonError("Invalid server quote.", 502);
+    }
+
+    // Enforce long-distance confirmation on the server.
+    if (
+      quote.isLongDistance === true &&
+      trip.longDistanceConfirmed !== "true"
+    ) {
+      return jsonError(
+        "Please confirm the long-distance journey before continuing.",
+        400
+      );
     }
 
     const breakdown = quote.breakdown;
@@ -192,13 +318,22 @@ export async function POST(req: NextRequest) {
     const totalCents = breakdown.totalCents;
     const subtotalCents = breakdown.subtotalCents;
     const taxCents = breakdown.taxCents;
+    const journeyFareCents = breakdown.journeyFareCents;
+    const extrasTotalCents = breakdown.extrasTotalCents;
 
     if (
       !Number.isSafeInteger(totalCents) ||
       !Number.isSafeInteger(subtotalCents) ||
       !Number.isSafeInteger(taxCents) ||
+      !Number.isSafeInteger(journeyFareCents) ||
+      !Number.isSafeInteger(extrasTotalCents) ||
       totalCents <= 0 ||
-      totalCents > 10_000_000
+      totalCents > 10_000_000 ||
+      subtotalCents < 0 ||
+      taxCents < 0 ||
+      journeyFareCents < 0 ||
+      extrasTotalCents < 0 ||
+      subtotalCents + taxCents !== totalCents
     ) {
       return jsonError("Invalid calculated booking amount.", 502);
     }
@@ -215,37 +350,81 @@ export async function POST(req: NextRequest) {
      * Save booking and pending payment in one transaction.
      */
     const result = await prisma.$transaction(async (tx) => {
-      const existingCustomer = await tx.customer.findFirst({
-        where: {
-          email: {
-            equals: customer.email,
-            mode: "insensitive",
-          },
-        },
-        orderBy: { createdAt: "asc" },
-      });
+      let savedCustomer: Awaited<
+        ReturnType<typeof tx.customer.create>
+      >;
 
-      const savedCustomer = existingCustomer
-        ? await tx.customer.update({
-            where: { id: existingCustomer.id },
-            data: {
-              firstName: customer.firstName,
-              lastName: customer.lastName,
-              phone: customer.phone,
-              type: customerType,
-              companyName: customer.companyName || null,
+      if (customerUserId) {
+        /*
+         * Registered customer:
+         * Find the Customer profile using the authenticated User ID.
+         * Never select another customer's profile by email.
+         */
+        const linkedCustomer = await tx.customer.findUnique({
+          where: {
+            userId: customerUserId,
+          },
+        });
+
+        if (!linkedCustomer) {
+          throw new Error(
+            "Your customer profile could not be found. Please contact support."
+          );
+        }
+
+        savedCustomer = await tx.customer.update({
+          where: {
+            id: linkedCustomer.id,
+          },
+          data: {
+            firstName: customer.firstName,
+            lastName: customer.lastName,
+            phone: customer.phone,
+            type: customerType,
+            companyName: customer.companyName || null,
+          },
+        });
+      } else {
+        /*
+         * Guest booking:
+         * Preserve the existing email-based customer lookup.
+         */
+        const existingCustomer = await tx.customer.findFirst({
+          where: {
+            email: {
+              equals: customer.email,
+              mode: "insensitive",
             },
-          })
-        : await tx.customer.create({
-            data: {
-              firstName: customer.firstName,
-              lastName: customer.lastName,
-              email: customer.email,
-              phone: customer.phone,
-              type: customerType,
-              companyName: customer.companyName || null,
-            },
-          });
+          },
+          orderBy: {
+            createdAt: "asc",
+          },
+        });
+
+        savedCustomer = existingCustomer
+          ? await tx.customer.update({
+              where: {
+                id: existingCustomer.id,
+              },
+              data: {
+                firstName: customer.firstName,
+                lastName: customer.lastName,
+                phone: customer.phone,
+                type: customerType,
+                companyName: customer.companyName || null,
+              },
+            })
+          : await tx.customer.create({
+              data: {
+                firstName: customer.firstName,
+                lastName: customer.lastName,
+                email: customer.email,
+                phone: customer.phone,
+                type: customerType,
+                companyName: customer.companyName || null,
+              },
+            });
+      }
 
       const group = await tx.bookingGroup.create({
         data: {
@@ -290,11 +469,15 @@ export async function POST(req: NextRequest) {
                 type: "PICKUP",
                 sequence: 1,
                 address: trip.pickup,
+                latitude: hasAllCoordinates ? pickupLat : undefined,
+                longitude: hasAllCoordinates ? pickupLng : undefined,
               },
               {
                 type: "DROPOFF",
                 sequence: 2,
                 address: trip.dropoff,
+                latitude: hasAllCoordinates ? dropoffLat : undefined,
+                longitude: hasAllCoordinates ? dropoffLng : undefined,
               },
             ],
           },
@@ -314,8 +497,8 @@ export async function POST(req: NextRequest) {
           type: "DISTANCE",
           description: "Journey fare",
           quantity: 1,
-          unitPriceCents: breakdown.journeyFareCents,
-          totalPriceCents: breakdown.journeyFareCents,
+          unitPriceCents: journeyFareCents,
+          totalPriceCents: journeyFareCents,
           currency: "CAD",
         },
       });
@@ -330,13 +513,17 @@ export async function POST(req: NextRequest) {
         : [];
 
       if (services.length !== extras.length) {
-        throw new Error("One or more selected extra services are unavailable.");
+        throw new Error(
+          "One or more selected extra services are unavailable."
+        );
       }
 
       let savedExtrasTotal = 0;
 
       for (const selected of extras) {
-        const service = services.find((item) => item.id === selected.id);
+        const service = services.find(
+          (item) => item.id === selected.id
+        );
 
         if (!service) {
           throw new Error("Selected extra service was not found.");
@@ -383,8 +570,8 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // Ensure persisted extras agree with the quote.
-      if (savedExtrasTotal !== breakdown.extrasTotalCents) {
+      // Ensure persisted extras agree with the server quote.
+      if (savedExtrasTotal !== extrasTotalCents) {
         throw new Error(
           "Extra service prices changed. Please review your booking again."
         );
@@ -424,7 +611,6 @@ export async function POST(req: NextRequest) {
     const session = await stripe.checkout.sessions.create(
       {
         mode: "payment",
-
         customer_email: customer.email,
 
         line_items: [

@@ -3,7 +3,9 @@ import { prisma } from "@/lib/prisma";
 
 export async function POST(request: NextRequest) {
   try {
-    const apiKey = process.env.GOOGLE_ROUTES_API_KEY;
+    const apiKey =
+      process.env.GOOGLE_ROUTES_API_KEY ||
+      process.env.GOOGLE_MAPS_API_KEY;
 
     if (!apiKey) {
       return NextResponse.json(
@@ -26,6 +28,10 @@ export async function POST(request: NextRequest) {
     const data = body as {
       pickup?: unknown;
       dropoff?: unknown;
+      pickupLat?: unknown;
+      pickupLng?: unknown;
+      dropoffLat?: unknown;
+      dropoffLng?: unknown;
       vehicleIds?: unknown;
     };
 
@@ -40,6 +46,82 @@ export async function POST(request: NextRequest) {
         : "";
 
     const ids = data.vehicleIds;
+
+    const coordinateValues = [
+      data.pickupLat,
+      data.pickupLng,
+      data.dropoffLat,
+      data.dropoffLng,
+    ];
+
+    const hasAnyCoordinates = coordinateValues.some(
+      (value) => value !== undefined && value !== null
+    );
+
+    const hasAllCoordinates = coordinateValues.every(
+      (value) =>
+        value !== undefined &&
+        value !== null &&
+        value !== ""
+    );
+
+    if (hasAnyCoordinates && !hasAllCoordinates) {
+      return NextResponse.json(
+        { error: "All route coordinates must be provided." },
+        { status: 400 }
+      );
+    }
+
+    let coordinates:
+      | {
+          pickupLat: number;
+          pickupLng: number;
+          dropoffLat: number;
+          dropoffLng: number;
+        }
+      | null = null;
+
+    if (hasAllCoordinates) {
+      const [pickupLat, pickupLng, dropoffLat, dropoffLng] =
+        coordinateValues.map(Number);
+
+      if (
+        !Number.isFinite(pickupLat) ||
+        !Number.isFinite(pickupLng) ||
+        !Number.isFinite(dropoffLat) ||
+        !Number.isFinite(dropoffLng) ||
+        pickupLat < -90 ||
+        pickupLat > 90 ||
+        dropoffLat < -90 ||
+        dropoffLat > 90 ||
+        pickupLng < -180 ||
+        pickupLng > 180 ||
+        dropoffLng < -180 ||
+        dropoffLng > 180
+      ) {
+        return NextResponse.json(
+          { error: "Invalid route coordinates." },
+          { status: 400 }
+        );
+      }
+
+      if (
+        pickupLat === dropoffLat &&
+        pickupLng === dropoffLng
+      ) {
+        return NextResponse.json(
+          { error: "Pickup and dropoff locations must be different." },
+          { status: 400 }
+        );
+      }
+
+      coordinates = {
+        pickupLat,
+        pickupLng,
+        dropoffLat,
+        dropoffLng,
+      };
+    }
 
     if (
       !pickup ||
@@ -133,7 +215,30 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Google Routes is called only once for this journey.
+    // Calculate the driving route once for all requested vehicles.
+    // Coordinates are preferred to preserve the exact selected places.
+    const origin = coordinates
+      ? {
+          location: {
+            latLng: {
+              latitude: coordinates.pickupLat,
+              longitude: coordinates.pickupLng,
+            },
+          },
+        }
+      : { address: pickup };
+
+    const destination = coordinates
+      ? {
+          location: {
+            latLng: {
+              latitude: coordinates.dropoffLat,
+              longitude: coordinates.dropoffLng,
+            },
+          },
+        }
+      : { address: dropoff };
+
     const routeResponse = await fetch(
       "https://routes.googleapis.com/directions/v2:computeRoutes",
       {
@@ -145,10 +250,10 @@ export async function POST(request: NextRequest) {
             "routes.distanceMeters,routes.duration",
         },
         body: JSON.stringify({
-          origin: { address: pickup },
-          destination: { address: dropoff },
+          origin,
+          destination,
           travelMode: "DRIVE",
-          routingPreference: "TRAFFIC_AWARE",
+          routingPreference: "TRAFFIC_UNAWARE",
           computeAlternativeRoutes: false,
           languageCode: "en-CA",
           regionCode: "CA",
@@ -193,6 +298,7 @@ export async function POST(request: NextRequest) {
     }
 
     const distanceKm = distanceMeters / 1000;
+
     const warningKm =
       settings.longDistanceWarningKm.toNumber();
 
@@ -250,7 +356,7 @@ export async function POST(request: NextRequest) {
         durationSeconds,
         durationMinutes: Math.ceil(durationSeconds / 60),
 
-        isLongDistance: distanceKm > warningKm,
+        isLongDistance: distanceKm >= warningKm,
         longDistanceWarningKm: warningKm,
 
         distanceFareCents,

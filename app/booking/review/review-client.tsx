@@ -46,11 +46,61 @@ type CheckoutResult = {
   error?: string;
 };
 
+type QuoteResult = {
+  currency: string;
+  distanceMeters: number;
+  distanceKm: number;
+  durationSeconds: number;
+  durationMinutes: number;
+  isLongDistance: boolean;
+  longDistanceWarningKm: number;
+  breakdown: {
+    vehicleName: string;
+    ratePerKmCents: number;
+    distanceFareCents: number;
+    minimumFareCents: number;
+    journeyFareCents: number;
+    extrasTotalCents: number;
+    subtotalCents: number;
+    taxRateBasisPoints: number;
+    taxCents: number;
+    totalCents: number;
+  };
+  extras: {
+    id: string;
+    name: string;
+    quantity: number;
+    unitPriceCents: number;
+    totalCents: number;
+  }[];
+};
+
 function formatMoney(amountCents: number, currency = "CAD") {
   return new Intl.NumberFormat("en-CA", {
     style: "currency",
     currency,
   }).format(amountCents / 100);
+}
+
+function getCoordinate(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function getLocationPayload(trip: Record<string, string>) {
+  return {
+    pickupPlaceId: trip.pickupPlaceId || undefined,
+    dropoffPlaceId: trip.dropoffPlaceId || undefined,
+    pickupLat: getCoordinate(trip.pickupLat),
+    pickupLng: getCoordinate(trip.pickupLng),
+    dropoffLat: getCoordinate(trip.dropoffLat),
+    dropoffLng: getCoordinate(trip.dropoffLng),
+  };
 }
 
 export default function ReviewClient({
@@ -61,14 +111,25 @@ export default function ReviewClient({
   const router = useRouter();
 
   const [draft, setDraft] = useState<BookingDraft | null>(null);
+
   const [loading, setLoading] = useState(true);
+  const [loadingQuote, setLoadingQuote] = useState(false);
+
+  const [quote, setQuote] = useState<QuoteResult | null>(null);
+
   const [error, setError] = useState("");
+  const [quoteError, setQuoteError] = useState("");
+
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
+  // LOAD BOOKING DRAFT
+
   useEffect(() => {
     try {
-      const storedDraft = sessionStorage.getItem("torontoRioBookingDraft");
+      const storedDraft = sessionStorage.getItem(
+        "torontoRioBookingDraft"
+      );
 
       if (!storedDraft) {
         setError(
@@ -99,40 +160,96 @@ export default function ReviewClient({
     }
   }, []);
 
-  const selectedServices = useMemo(() => {
-    if (!draft?.extras?.length) return [];
+  // LOAD AUTHORITATIVE SERVER QUOTE
 
-    return draft.extras
-      .map((extra) => {
-        const service = services.find((item) => item.id === extra.id);
+  useEffect(() => {
+    if (!draft?.trip || !draft.vehicle) return;
 
-        if (!service || !Number.isFinite(extra.quantity) || extra.quantity <= 0) {
-          return null;
+    const controller = new AbortController();
+
+    async function loadQuote() {
+      setLoadingQuote(true);
+      setQuoteError("");
+      setQuote(null);
+
+      try {
+        const response = await fetch("/api/booking/quote", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+          body: JSON.stringify({
+            vehicleId: draft!.vehicle!.id,
+            pickup: draft!.trip!.pickup,
+            dropoff: draft!.trip!.dropoff,
+            ...getLocationPayload(draft!.trip!),
+            extras: draft!.extras ?? [],
+          }),
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            result.error || "Unable to calculate your journey price."
+          );
         }
 
-        const quantity =
-          service.pricingType === "FIXED"
-            ? 1
-            : Math.min(Math.floor(extra.quantity), 100);
+        if (
+          !result.breakdown ||
+          !Number.isSafeInteger(result.breakdown.totalCents) ||
+          result.breakdown.totalCents <= 0
+        ) {
+          throw new Error("The server returned an invalid price quote.");
+        }
 
-        return {
-          ...service,
-          quantity,
-          totalCents:
-            service.priceCents *
-            (service.pricingType === "PER_UNIT" ? quantity : 1),
-        };
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [draft, services]);
+        setQuote(result as QuoteResult);
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
 
-  const extrasSubtotal = selectedServices.reduce(
-    (total, service) => total + service.totalCents,
-    0
-  );
+        setQuoteError(
+          err instanceof Error
+            ? err.message
+            : "Unable to calculate your journey price."
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingQuote(false);
+        }
+      }
+    }
+
+    loadQuote();
+
+    return () => controller.abort();
+  }, [draft]);
+
+  // DISPLAY SERVER-RETURNED EXTRAS ONLY
+
+  const selectedServices = useMemo(() => {
+    if (!quote?.extras) return [];
+
+    return quote.extras.map((extra) => {
+      const originalService = services.find(
+        (service) => service.id === extra.id
+      );
+
+      return {
+        ...extra,
+        currency: quote.currency,
+        pricingType: originalService?.pricingType ?? "PER_UNIT",
+      };
+    });
+  }, [quote, services]);
+
+  // START CHECKOUT
 
   async function handleCheckout() {
-    if (!draft || saving) return;
+    if (!draft || !quote || saving || loadingQuote) return;
 
     setSaving(true);
     setSaveError("");
@@ -162,7 +279,8 @@ export default function ReviewClient({
 
       if (!response.ok) {
         throw new Error(
-          result.error || "Could not start secure checkout. Please try again."
+          result.error ||
+            "Could not start secure checkout. Please try again."
         );
       }
 
@@ -176,6 +294,17 @@ export default function ReviewClient({
         throw new Error("The payment URL is invalid.");
       }
 
+      // CHECK DISPLAYED PRICE AGAINST CHECKOUT RESPONSE
+
+      if (
+        result.totalCents !== undefined &&
+        result.totalCents !== quote.breakdown.totalCents
+      ) {
+        throw new Error(
+          "Your booking price has changed. Please review the updated amount."
+        );
+      }
+
       sessionStorage.setItem(
         "torontoRioSavedBooking",
         JSON.stringify({
@@ -184,13 +313,12 @@ export default function ReviewClient({
           bookingId: result.bookingId,
           paymentId: result.paymentId,
           status: result.status,
-          currency: result.currency || "CAD",
+          currency: result.currency || quote.currency,
           totalCents: result.totalCents,
           savedAt: new Date().toISOString(),
         })
       );
 
-      // Stripe hosted checkout
       window.location.assign(result.checkoutUrl);
     } catch (err) {
       setSaveError(
@@ -203,6 +331,8 @@ export default function ReviewClient({
     }
   }
 
+  // LOADING
+
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f7f2ed]">
@@ -213,6 +343,8 @@ export default function ReviewClient({
     );
   }
 
+  // BOOKING NOT FOUND
+
   if (error || !draft) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f7f2ed] px-5">
@@ -221,7 +353,9 @@ export default function ReviewClient({
             Reservation Not Found
           </h1>
 
-          <p className="mt-3 text-sm text-white/60">{error}</p>
+          <p className="mt-3 text-sm text-white/60">
+            {error}
+          </p>
 
           <Link
             href="/"
@@ -269,7 +403,8 @@ export default function ReviewClient({
           </p>
 
           <div className="mt-8 space-y-5">
-            {/* Journey Details */}
+            {/* JOURNEY DETAILS */}
+
             <section className="rounded-2xl bg-[#111111] p-6 text-white shadow-sm">
               <p className="text-xs font-bold uppercase tracking-widest text-[#e3ae70]">
                 Journey Details
@@ -306,17 +441,22 @@ export default function ReviewClient({
 
                 <div>
                   <p className="text-xs text-[#e3ae70]">Passengers</p>
-                  <p className="mt-1 text-sm">{trip.passengers || "—"}</p>
+                  <p className="mt-1 text-sm">
+                    {trip.passengers || "—"}
+                  </p>
                 </div>
 
                 <div>
                   <p className="text-xs text-[#e3ae70]">Luggage</p>
-                  <p className="mt-1 text-sm">{trip.luggage || "—"}</p>
+                  <p className="mt-1 text-sm">
+                    {trip.luggage || "—"}
+                  </p>
                 </div>
               </div>
             </section>
 
-            {/* Customer Information */}
+            {/* CUSTOMER INFORMATION */}
+
             <section className="rounded-2xl bg-[#111111] p-6 text-white shadow-sm">
               <h2 className="text-lg font-semibold">
                 Customer Information
@@ -331,7 +471,9 @@ export default function ReviewClient({
                 </div>
 
                 <div>
-                  <p className="text-xs text-white/50">Customer Type</p>
+                  <p className="text-xs text-white/50">
+                    Customer Type
+                  </p>
                   <p className="mt-1 text-sm font-medium">
                     {customer.customerType === "CORPORATE"
                       ? "Corporate"
@@ -364,7 +506,9 @@ export default function ReviewClient({
 
                 {customer.flightNumber && (
                   <div>
-                    <p className="text-xs text-white/50">Flight Number</p>
+                    <p className="text-xs text-white/50">
+                      Flight Number
+                    </p>
                     <p className="mt-1 text-sm font-medium">
                       {customer.flightNumber}
                     </p>
@@ -393,61 +537,201 @@ export default function ReviewClient({
               )}
             </section>
 
-            {/* Additional Services */}
+            {/* SERVER QUOTE */}
+
             <section className="rounded-2xl bg-[#111111] p-6 text-white shadow-sm">
               <h2 className="text-lg font-semibold">
-                Additional Services
+                Journey Price
               </h2>
 
-              {selectedServices.length === 0 ? (
-                <p className="mt-4 text-sm text-white/60">
-                  No additional services selected.
+              {loadingQuote && (
+                <p className="mt-5 text-sm text-white/60">
+                  Calculating your journey price...
                 </p>
-              ) : (
-                <div className="mt-4 space-y-3">
-                  {selectedServices.map((service) => (
-                    <div
-                      key={service.id}
-                      className="flex items-center justify-between gap-4 border-b border-white/10 pb-3"
-                    >
-                      <div>
-                        <p className="text-sm font-medium">
-                          {service.name}
-                        </p>
-                        <p className="mt-1 text-xs text-white/50">
-                          Quantity: {service.quantity}
-                        </p>
-                      </div>
+              )}
 
-                      <p className="text-sm font-semibold">
-                        {formatMoney(
-                          service.totalCents,
-                          service.currency
-                        )}
-                      </p>
-                    </div>
-                  ))}
+              {quoteError && (
+                <div
+                  role="alert"
+                  className="mt-5 rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-300"
+                >
+                  {quoteError}
                 </div>
               )}
 
-              <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
-                <span className="text-sm font-semibold">
-                  Additional Services Subtotal
-                </span>
+              {quote && (
+                <>
+                  <div className="mt-5 rounded-xl border border-white/10 bg-white/5 p-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-sm text-white/60">
+                        Driving Distance
+                      </span>
 
-                <span className="text-lg font-bold text-[#e3ae70]">
-                  {formatMoney(extrasSubtotal)}
-                </span>
-              </div>
+                      <span className="text-lg font-semibold">
+                        {quote.distanceKm.toFixed(2)} km
+                      </span>
+                    </div>
 
-              <p className="mt-3 text-xs leading-5 text-white/50">
-                The complete journey price and taxes will be recalculated
-                and verified by the server before payment.
-              </p>
+                    <div className="mt-3 flex items-center justify-between gap-4">
+                      <span className="text-sm text-white/60">
+                        Estimated Driving Time
+                      </span>
+
+                      <span className="text-sm font-semibold">
+                        {quote.durationMinutes} minutes
+                      </span>
+                    </div>
+
+                    {quote.isLongDistance && (
+                      <div className="mt-4 rounded-xl border border-[#e3ae70]/40 bg-[#e3ae70]/10 p-4">
+                        <p className="text-sm font-semibold text-[#e3ae70]">
+                          Long Distance Journey
+                        </p>
+
+                        <p className="mt-1 text-xs leading-5 text-white/70">
+                          Your journey meets or exceeds our{" "}
+                          {quote.longDistanceWarningKm} km long-distance
+                          threshold.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-6 space-y-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-sm text-white/60">
+                        Vehicle Journey Fare
+                      </span>
+
+                      <span className="text-sm font-semibold">
+                        {formatMoney(
+                          quote.breakdown.journeyFareCents,
+                          quote.currency
+                        )}
+                      </span>
+                    </div>
+
+                    {quote.breakdown.minimumFareCents > 0 && (
+                      <p className="text-xs text-white/40">
+                        Minimum fare:{" "}
+                        {formatMoney(
+                          quote.breakdown.minimumFareCents,
+                          quote.currency
+                        )}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* ADDITIONAL SERVICES */}
+
+                  <div className="mt-6 border-t border-white/10 pt-5">
+                    <h3 className="text-sm font-semibold">
+                      Additional Services
+                    </h3>
+
+                    {selectedServices.length === 0 ? (
+                      <p className="mt-3 text-sm text-white/50">
+                        No additional services selected.
+                      </p>
+                    ) : (
+                      <div className="mt-4 space-y-3">
+                        {selectedServices.map((service) => (
+                          <div
+                            key={service.id}
+                            className="flex items-center justify-between gap-4"
+                          >
+                            <div>
+                              <p className="text-sm">{service.name}</p>
+
+                              <p className="mt-1 text-xs text-white/50">
+                                Quantity: {service.quantity}
+                              </p>
+                            </div>
+
+                            <p className="text-sm font-semibold">
+                              {formatMoney(
+                                service.totalCents,
+                                quote.currency
+                              )}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
+                      <span className="text-sm text-white/60">
+                        Additional Services Subtotal
+                      </span>
+
+                      <span className="text-sm font-semibold">
+                        {formatMoney(
+                          quote.breakdown.extrasTotalCents,
+                          quote.currency
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* PRICE BREAKDOWN */}
+
+                  <div className="mt-6 space-y-3 border-t border-white/10 pt-5">
+                    <div className="flex justify-between gap-4">
+                      <span className="text-sm text-white/60">
+                        Subtotal
+                      </span>
+
+                      <span className="text-sm">
+                        {formatMoney(
+                          quote.breakdown.subtotalCents,
+                          quote.currency
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between gap-4">
+                      <span className="text-sm text-white/60">
+                        Tax (
+                        {(
+                          quote.breakdown.taxRateBasisPoints / 100
+                        ).toFixed(2)}
+                        %)
+                      </span>
+
+                      <span className="text-sm">
+                        {formatMoney(
+                          quote.breakdown.taxCents,
+                          quote.currency
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-white/10 pt-5">
+                      <span className="text-base font-semibold">
+                        Total Amount
+                      </span>
+
+                      <span className="text-2xl font-bold text-[#e3ae70]">
+                        {formatMoney(
+                          quote.breakdown.totalCents,
+                          quote.currency
+                        )}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="mt-5 text-xs leading-5 text-white/40">
+                    Your final payment amount is independently
+                    recalculated and verified by our server before
+                    payment.
+                  </p>
+                </>
+              )}
             </section>
           </div>
 
-          {/* Checkout Error */}
+          {/* CHECKOUT ERROR */}
+
           {saveError && (
             <div
               role="alert"
@@ -456,11 +740,13 @@ export default function ReviewClient({
               <p className="font-semibold">
                 Checkout could not be started
               </p>
+
               <p className="mt-1">{saveError}</p>
             </div>
           )}
 
-          {/* Actions */}
+          {/* ACTIONS */}
+
           <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
             <button
               type="button"
@@ -480,12 +766,19 @@ export default function ReviewClient({
             <button
               type="button"
               onClick={handleCheckout}
-              disabled={saving}
+              disabled={
+                saving ||
+                loadingQuote ||
+                !quote ||
+                Boolean(quoteError)
+              }
               className="rounded-full bg-[#e3ae70] px-8 py-3 text-sm font-semibold text-[#171717] transition hover:bg-[#efbd83] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {saving
                 ? "Redirecting to Secure Payment..."
-                : "Pay Securely"}
+                : loadingQuote
+                  ? "Calculating Price..."
+                  : "Pay Securely"}
             </button>
           </div>
 

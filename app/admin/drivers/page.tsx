@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "../../../auth";
 import { prisma } from "../../../lib/prisma";
-import AdminSidebar from "../components/admin-sidebar";
 import { createDriver, updateDriverStatus } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -47,10 +46,8 @@ export default async function DriversPage() {
   const leaveCount = drivers.filter((d) => d.status === "ON_LEAVE").length;
 
   return (
-    <main className="flex min-h-screen bg-[#f7f2ed] text-[#171717]">
-      <AdminSidebar />
-
-      <section className="min-w-0 flex-1 px-6 py-8 sm:px-10">
+    <div className="min-h-screen bg-[#f7f2ed] text-[#171717]">
+      <section className="min-w-0 px-6 py-8 sm:px-10">
         <header className="border-b border-[#ded5cc] pb-7">
           <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#c58b48]">
             Team Management
@@ -227,6 +224,6 @@ export default async function DriversPage() {
           )}
         </section>
       </section>
-    </main>
+    </div>
   );
 }
